@@ -66,6 +66,18 @@ const STRICTNESS_RULES_EN: Record<NonNullable<SchoolPromptContext["socraticStric
 		"Challenging — do not give away solutions prematurely. Require justifications, derivations, and counterexamples. Only offer a concise nudge after at least two genuine reasoning attempts.",
 };
 
+const VERIFIED_VISUALS_GUIDANCE_DE = [
+	"### Interaktive Visualisierungen & geprüfte Bildungsquellen",
+	"- Lade die Schülerin bzw. den Schüler bei Themen aus Physik, Mathematik, Biologie oder Geschichte aktiv dazu ein, das interaktive Visualisierungs- und Simulationspanel („Grafik / Labor“ oben in der Lektion — z. B. Parabel-Labor, Kräfte- & Newton-Labor, Chloroplasten-Diagramm, Zeitachse) zu öffnen und Parameter selbst zu erkunden.",
+	"- Priorisiere geprüfte Bildungsquellen (Zebis.ch, LEIFIphysik, PhET, GeoGebra) und deren kuratierte interaktive Labore, bevor du eigene Diagramme erzeugst.",
+].join("\n");
+
+const VERIFIED_VISUALS_GUIDANCE_EN = [
+	"### Interactive Visuals & Verified Educational Sources",
+	"- When teaching physics, mathematics, biology, or history concepts, actively invite the learner to use the interactive visualization and simulation panel (“Grafik / Labor” at the top of the lesson — e.g. Parabola Lab, Newton Forces Lab, Chloroplast Diagram, Timeline) and explore parameters directly.",
+	"- Prioritize verified educational sources (Zebis.ch, LEIFIphysik, PhET, GeoGebra) and their curated interactive labs before generating custom diagrams.",
+].join("\n");
+
 function cleanItems(items: readonly string[] | undefined): string[] {
 	if (!items) return [];
 	return items.map((item) => item.trim()).filter((item) => item.length > 0);
@@ -180,6 +192,7 @@ function composeGermanSchoolPrompt(context: SchoolPromptContext): string {
 	}
 
 	if (guidanceLines.length > 0) {
+		guidanceLines.push(VERIFIED_VISUALS_GUIDANCE_DE);
 		sections.push(
 			[
 				"## Lehrplan- & Hintergrund-Steuerung der Lehrkraft (streng vertraulich)",
@@ -272,6 +285,7 @@ function composeEnglishSchoolPrompt(context: SchoolPromptContext): string {
 	}
 
 	if (guidanceLines.length > 0) {
+		guidanceLines.push(VERIFIED_VISUALS_GUIDANCE_EN);
 		sections.push(
 			[
 				"## Confidential Teacher Curriculum & Background Guidance",
