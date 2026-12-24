@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { FolderIcon, FunnelIcon } from "lucide-react";
+import { useI18n } from "@/components/i18n";
 import { graphFolderCheck, toggleGraphFolder, type SourceFolder, type SourceOrganization } from "@/src/core";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { useInteractionLayers, type CloseReason } from "@/components/interaction-layers";
@@ -46,6 +47,8 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 	selected: ReadonlySet<string>;
 	onChange: (next: ReadonlySet<string>) => void;
 }) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	const [open, setOpen] = useState(false);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -112,12 +115,18 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 	});
 	return (
 		<div ref={rootRef} className="lh-no-drag relative" onKeyDown={walk}>
-			<Hint label={activeCount > 0 ? "Graph filtered by folder" : "Show folders"} side="bottom">
+			<Hint label={activeCount > 0 ? (isDe ? "Graph nach Ordner gefiltert" : "Graph filtered by folder") : (isDe ? "Ordner anzeigen" : "Show folders")} side="bottom">
 				<button
 					type="button"
 					ref={triggerRef}
 					aria-expanded={open}
-					aria-label={soleName !== null ? `Folder filter: ${soleName}` : activeCount > 0 ? `Folder filter: ${activeCount} selected` : "Folder filter"}
+					aria-label={
+						soleName !== null
+							? (isDe ? `Ordnerfilter: ${soleName}` : `Folder filter: ${soleName}`)
+							: activeCount > 0
+								? (isDe ? `Ordnerfilter: ${activeCount} ausgewählt` : `Folder filter: ${activeCount} selected`)
+								: (isDe ? "Ordner filtern" : "Folder filter")
+					}
 					data-testid="graph-folder-filter"
 					data-active={activeCount > 0}
 					onClick={(event) => {
@@ -143,19 +152,19 @@ export function GraphFolderFilterControl({ organization, listed, selected, onCha
 				<div ref={panelRef} role="group" aria-label="Show folders" tabIndex={-1} data-testid="graph-folder-filter-panel"
 					className="absolute left-0 top-full z-20 mt-2 flex max-h-[60vh] w-64 flex-col rounded-xl border bg-card/85 p-2 shadow-lg backdrop-blur">
 					<div className="mb-1 flex items-center justify-between gap-2 px-2">
-						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Show folders</span>
+						<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{isDe ? "Ordner anzeigen" : "Show folders"}</span>
 						{activeCount > 0 && (
 							<button type="button" data-testid="graph-folder-filter-clear" data-folder-filter-control onClick={() => {
 								// This button disappears once cleared; keep focus inside the popup.
 								(panelRef.current?.querySelector<HTMLElement>("input[data-folder-filter-control]") ?? panelRef.current)?.focus();
 								onChange(new Set());
 							}}
-								className="text-[10px] text-muted-foreground transition-colors hover:text-foreground">Show all</button>
+								className="text-[10px] text-muted-foreground transition-colors hover:text-foreground">{isDe ? "Alle anzeigen" : "Show all"}</button>
 						)}
 					</div>
 					<div className="overflow-y-auto">
 						{listed.size === 0
-							? <p className="px-2 py-1 text-xs text-muted-foreground">No folders contain graph material yet.</p>
+							? <p className="px-2 py-1 text-xs text-muted-foreground">{isDe ? "Noch keine Ordner mit Graph-Material." : "No folders contain graph material yet."}</p>
 							: renderLevel(null, 0)}
 					</div>
 				</div>

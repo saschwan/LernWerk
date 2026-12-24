@@ -311,6 +311,12 @@ const GLOW_SCALE = 1.7; // halo outer radius = node radius x this (proportional,
 const GLOW_ALPHA = 0.3; // halo opacity at the disc edge, fading outward
 const HOVER_FADE_MS = 180; // hover halo opacity fade length
 const ZOOM_EASE_MS = 45; // wheel-zoom glide: exponential-ease time constant (~250ms per notch)
+const FOCUS_MIN_ZOOM = 0.08;
+const FOCUS_MAX_ZOOM = 4.5;
+const HIGHLIGHT_DIM_ALPHA = 0.16;
+const ACCENT_RING_SCALE = 1.45;
+const ACCENT_RING_ALPHA = 0.38;
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /** Extra pickable radius (px) beyond the disc — the whole halo is
  *  hit-testable (the old flicker fix, minus the picking shader). */
@@ -455,6 +461,67 @@ export function fitTransform(
 	const cx = (bbox.minX + bbox.maxX) / 2;
 	const cy = (bbox.minY + bbox.maxY) / 2;
 	return { x: w / 2 - cx * k, y: h / 2 - cy * k, k };
+}
+
+/** Pure helper that computes a centered d3-zoom transform framing a set of
+ *  world-space points with clamped zoom and graceful single-node handling. */
+export function computeFocusTransform(
+	nodes: ReadonlyArray<{ x: number; y: number }>,
+	viewportWidth: number,
+	viewportHeight: number,
+	padding = 88,
+): { x: number; y: number; k: number } | null {
+	if (
+		nodes.length === 0 ||
+		!Number.isFinite(viewportWidth) ||
+		!Number.isFinite(viewportHeight) ||
+		viewportWidth <= 0 ||
+		viewportHeight <= 0
+	) {
+		return null;
+	}
+	let minX = Infinity;
+	let maxX = -Infinity;
+	let minY = Infinity;
+	let maxY = -Infinity;
+	let count = 0;
+	for (const n of nodes) {
+		if (!Number.isFinite(n.x) || !Number.isFinite(n.y)) continue;
+		if (n.x < minX) minX = n.x;
+		if (n.x > maxX) maxX = n.x;
+		if (n.y < minY) minY = n.y;
+		if (n.y > maxY) maxY = n.y;
+		count++;
+	}
+	if (count === 0) return null;
+
+	const safePad = Number.isFinite(padding)
+		? Math.max(0, Math.min(padding, Math.min(viewportWidth, viewportHeight) * 0.45))
+		: 0;
+	const availW = Math.max(viewportWidth - 2 * safePad, 1);
+	const availH = Math.max(viewportHeight - 2 * safePad, 1);
+	const bw = maxX - minX;
+	const bh = maxY - minY;
+	const cx = (minX + maxX) / 2;
+	const cy = (minY + maxY) / 2;
+
+	let k: number;
+	if (bw < 1e-3 && bh < 1e-3) {
+		// Single node or coincident points: use a calm, readable zoom level.
+		k = Math.min(FOCUS_MAX_ZOOM, Math.max(1.5, Math.min(availW, availH) / 180));
+	} else {
+		const rawK = Math.min(
+			bw >= 1e-3 ? availW / bw : Infinity,
+			bh >= 1e-3 ? availH / bh : Infinity,
+		);
+		k = Math.min(FOCUS_MAX_ZOOM, Math.max(FOCUS_MIN_ZOOM, rawK));
+	}
+
+	return {
+		x: viewportWidth / 2 - cx * k,
+		y: viewportHeight / 2 - cy * k,
+		k,
+	};
 }
 
 /** The arrowhead geometry for a directed edge a→b: shaft endpoints
@@ -607,6 +674,8 @@ export class GraphCanvasRenderer {
 	private nodeById = new Map<string, CanvasNode>();
 	private settings: GraphRenderSettings | null = null;
 	private visible: ReadonlySet<string> | null = null;
+	private highlightSet: ReadonlySet<string> | null = null;
+	private nodeAccentColors: ReadonlyMap<string, string> | null = null;
 
 	// ── Live physics ──
 	// One d3-force sim shared with the server settle (createGraphSimulation
@@ -646,6 +715,13 @@ export class GraphCanvasRenderer {
 	// Smooth wheel zoom: wheel events accumulate a target scale (cursor-
 	// anchored); each tick eases the camera toward it instead of jumping.
 	private zoomTarget: { k: number; x: number; y: number } | null = null;
+	/** Smooth animated fly-to / reset / zoomBy camera interpolation. */
+	private cameraAnim: {
+		from: { x: number; y: number; k: number };
+		to: { x: number; y: number; k: number };
+		startAt: number;
+		durationMs: number;
+	} | null = null;
 	/** Clock for frame-rate-independent easing (updated every tick). */
 	private lastTickAt = 0;
 	private animating = false;
@@ -662,6 +738,12 @@ export class GraphCanvasRenderer {
 	private nodesPath: Path2D | null = null;
 	private shaftsPath: Path2D = new Path2D();
 	private headsPath: Path2D = new Path2D();
+	private dimNodesPath: Path2D | null = null;
+	private dimShaftsPath: Path2D | null = null;
+	private dimHeadsPath: Path2D | null = null;
+	private accentNodePaths = new Map<string, { discs: Path2D; rings: Path2D }>();
+	private dimAccentNodePaths = new Map<string, { discs: Path2D; rings: Path2D }>();
+	private highlightedClusterIds: Set<string> | null = null;
 	private regionCanvas: HTMLCanvasElement | null = null;
 	/** World rect the bitmap covers (drawImage target coords). */
 	private regionRect: { minX: number; minY: number; w: number; h: number } | null = null;
@@ -696,11 +778,12 @@ export class GraphCanvasRenderer {
 		// transform change just marks dirty (draws happen in OUR loop).
 		this.zoomBehavior = zoom<HTMLCanvasElement, unknown>()
 			.scaleExtent([0.02, 40])
-			.on("zoom", ({ transform }) => {
-				this.transform = transform;
+			.on("zoom", (event) => {
+				if (event.sourceEvent) this.cameraAnim = null;
+				this.transform = event.transform;
 				this.markDirty();
 				// The transform doubles as the persistence payload (view state).
-				this.callbacks.onCameraMove(transform);
+				this.callbacks.onCameraMove(event.transform);
 			});
 		select(canvas)
 			.call(this.zoomBehavior)
@@ -895,6 +978,104 @@ export class GraphCanvasRenderer {
 		this.markDirty();
 	}
 
+	/** Focus highlight set: when non-null, nodes outside `ids` and edges not
+	 *  touching a highlighted node render dimmed (~0.16 opacity), while
+	 *  highlighted nodes and connected bridge edges stay crisp. */
+	setHighlightSet(ids: ReadonlySet<string> | null): void {
+		this.highlightSet = ids;
+		this.geoVersion++;
+		this.markDirty();
+	}
+
+	/** Optional per-node status/mastery color map (#rrggbb). When null, the
+	 *  default single-Path2D fast path runs untouched. */
+	setNodeAccentColors(colors: ReadonlyMap<string, string> | null): void {
+		this.nodeAccentColors = colors;
+		this.geoVersion++;
+		this.markDirty();
+	}
+
+	/** Smoothly fly the camera to frame the given node IDs. Returns true if
+	 *  at least one node position was found and animation started. */
+	focusNodes(nodeIds: ReadonlySet<string>, durationMs = 420): boolean {
+		if (!this.data || nodeIds.size === 0) return false;
+		const pts: { x: number; y: number }[] = [];
+		for (const id of nodeIds) {
+			const n = this.nodeById.get(id);
+			if (n) pts.push({ x: n.x, y: n.y });
+		}
+		if (pts.length === 0) return false;
+		const w = this.canvas.clientWidth || this.viewW;
+		const h = this.canvas.clientHeight || this.viewH;
+		const target = computeFocusTransform(pts, w, h);
+		if (!target) return false;
+		this.hasFit = true;
+		this.animateCameraTo(target, durationMs);
+		return true;
+	}
+
+	/** Smoothly animate back to frame all visible nodes (or all non-imp nodes). */
+	resetView(durationMs = 380): void {
+		if (!this.data || this.data.nodes.length === 0) return;
+		const w = this.canvas.clientWidth || this.viewW;
+		const h = this.canvas.clientHeight || this.viewH;
+		if (w < 10 || h < 10) return;
+		const pts: { x: number; y: number }[] = [];
+		for (const n of this.data.nodes) {
+			if (isImpNodeId(n.id)) continue;
+			if (this.visible && !this.visible.has(n.id)) continue;
+			pts.push({ x: n.x, y: n.y });
+		}
+		if (pts.length === 0) {
+			for (const n of this.data.nodes) {
+				if (!isImpNodeId(n.id)) pts.push({ x: n.x, y: n.y });
+			}
+		}
+		if (pts.length === 0) return;
+		const target = computeFocusTransform(pts, w, h, 40);
+		if (!target) return;
+		this.hasFit = true;
+		this.animateCameraTo(target, durationMs);
+	}
+
+	/** Smoothly zoom in or out around the viewport center by `factor`. */
+	zoomBy(factor: number, durationMs = 220): void {
+		if (!Number.isFinite(factor) || factor <= 0) return;
+		const w = this.canvas.clientWidth || this.viewW;
+		const h = this.canvas.clientHeight || this.viewH;
+		if (w < 10 || h < 10) return;
+		const cx = w / 2;
+		const cy = h / 2;
+		const base = this.cameraAnim?.to ?? this.transform;
+		const targetK = Math.min(Math.max(base.k * factor, 0.02), 40);
+		const scale = targetK / base.k;
+		const targetX = cx - (cx - base.x) * scale;
+		const targetY = cy - (cy - base.y) * scale;
+		this.animateCameraTo({ x: targetX, y: targetY, k: targetK }, durationMs);
+	}
+
+	private animateCameraTo(target: { x: number; y: number; k: number }, durationMs: number): void {
+		this.zoomTarget = null;
+		const clampedK = Math.min(Math.max(target.k, 0.02), 40);
+		const to = { x: target.x, y: target.y, k: clampedK };
+		if (durationMs <= 0) {
+			this.cameraAnim = null;
+			select(this.canvas).call(
+				this.zoomBehavior.transform,
+				zoomIdentity.translate(to.x, to.y).scale(to.k),
+			);
+			return;
+		}
+		this.cameraAnim = {
+			from: { x: this.transform.x, y: this.transform.y, k: this.transform.k },
+			to,
+			startAt: performance.now(),
+			durationMs,
+		};
+		this.lastTickAt = performance.now();
+		this.markDirty();
+	}
+
 	/** Frame the whole graph (padding included). Keeps the camera on later
 	 *  setData calls — call fit() only for an explicit re-frame (the
 	 *  first-ever open; afterwards the caller-persisted camera wins). */
@@ -903,6 +1084,7 @@ export class GraphCanvasRenderer {
 		const w = this.canvas.clientWidth;
 		const h = this.canvas.clientHeight;
 		if (w < 10 || h < 10) return; // layout not ready yet; the ResizeObserver retries
+		this.cameraAnim = null;
 		const t = fitTransform(this.worldBBox, w, h, 40);
 		this.kFit = t.k;
 		this.hasFit = true;
@@ -925,6 +1107,8 @@ export class GraphCanvasRenderer {
 	destroy(): void {
 		if (this.frameId !== null) cancelAnimationFrame(this.frameId);
 		if (this.commitTimer) clearTimeout(this.commitTimer);
+		this.cameraAnim = null;
+		this.zoomTarget = null;
 		this.sim = null;
 		this.simActive = false;
 		this.dragId = null;
@@ -945,6 +1129,7 @@ export class GraphCanvasRenderer {
 	 *  tick loop (cursor-anchored). Sensitivity formula is d3-zoom's own. */
 	private onWheel = (e: WheelEvent) => {
 		e.preventDefault();
+		this.cameraAnim = null;
 		const delta = -e.deltaY * (e.deltaMode === 1 ? 0.05 : e.deltaMode ? 1 : 0.002);
 		const { x, y } = this.eventPos(e);
 		const current = this.zoomTarget?.k ?? this.transform.k;
@@ -1018,6 +1203,7 @@ export class GraphCanvasRenderer {
 		}
 		this.downPos = pos;
 		this.zoomTarget = null; // a pan takes over — cancel any zoom glide
+		this.cameraAnim = null; // user drag takes over — cancel any camera fly-to
 	};
 
 	private onPointerUp = (e: PointerEvent) => {
@@ -1136,12 +1322,13 @@ export class GraphCanvasRenderer {
 			this.lastTickAt = now;
 			const hoverAnim = this.advanceHover();
 			const zoomAnim = this.advanceZoom(dt);
+			const cameraAnim = this.advanceCamera(now);
 			const simAnim = this.advanceSim();
 			this.draw();
 			// Keep frames coming ONLY while an animation is in motion (hover
-			// fade, zoom glide, or live physics); an idle graph schedules no
-			// rAF at all.
-			this.animating = hoverAnim || zoomAnim || simAnim;
+			// fade, zoom glide, camera fly-to, or live physics); an idle graph
+			// schedules no rAF at all.
+			this.animating = hoverAnim || zoomAnim || cameraAnim || simAnim;
 		} finally {
 			this.inTick = false;
 		}
@@ -1226,6 +1413,25 @@ export class GraphCanvasRenderer {
 		return !done;
 	}
 
+	/** Camera fly-to interpolation with cubic ease-out, synced back through
+	 *  d3-zoom so wheel/pan always stays in lockstep. */
+	private advanceCamera(now: number): boolean {
+		const anim = this.cameraAnim;
+		if (!anim) return false;
+		const elapsed = now - anim.startAt;
+		const rawT = anim.durationMs <= 0 ? 1 : Math.min(Math.max(elapsed / anim.durationMs, 0), 1);
+		const eased = 1 - (1 - rawT) ** 3;
+		const x = anim.from.x + (anim.to.x - anim.from.x) * eased;
+		const y = anim.from.y + (anim.to.y - anim.from.y) * eased;
+		const k = anim.from.k + (anim.to.k - anim.from.k) * eased;
+		if (rawT >= 1) this.cameraAnim = null;
+		select(this.canvas).call(
+			this.zoomBehavior.transform,
+			zoomIdentity.translate(x, y).scale(k),
+		);
+		return rawT < 1;
+	}
+
 	/** Resize the backing store to the CSS box × devicePixelRatio; all
 	 *  drawing then happens in CSS pixels through the DPR transform. */
 	private syncSize(): void {
@@ -1264,16 +1470,73 @@ export class GraphCanvasRenderer {
 		};
 		const visible = this.visible;
 		const isVisible = (id: string) => !visible || visible.has(id);
+		const highlight = this.highlightSet;
+		const accents = this.nodeAccentColors;
 
-		// Node discs: one Path2D, one fill() per frame. Implication nodes
-		// are pure geometry — never a disc, never a label, never picked.
+		// Node discs: single-Path2D fast path when neither highlight nor
+		// accent colors are active; bucketed by accent hex + dimmed split
+		// otherwise so per-frame draw calls stay O(colors), never O(nodes).
 		const nodesPath = new Path2D();
+		const dimNodesPath = highlight ? new Path2D() : null;
+		const accentNodePaths = new Map<string, { discs: Path2D; rings: Path2D }>();
+		const dimAccentNodePaths = new Map<string, { discs: Path2D; rings: Path2D }>();
+		const addAccentNode = (
+			map: Map<string, { discs: Path2D; rings: Path2D }>,
+			color: string,
+			nx: number,
+			ny: number,
+		) => {
+			let bucket = map.get(color);
+			if (!bucket) {
+				bucket = { discs: new Path2D(), rings: new Path2D() };
+				map.set(color, bucket);
+			}
+			bucket.discs.moveTo(nx + nodeR, ny);
+			bucket.discs.arc(nx, ny, nodeR, 0, Math.PI * 2);
+			const ringR = nodeR * ACCENT_RING_SCALE;
+			bucket.rings.moveTo(nx + ringR, ny);
+			bucket.rings.arc(nx, ny, ringR, 0, Math.PI * 2);
+		};
 		for (const n of data.nodes) {
 			if (!isVisible(n.id) || isImpNodeId(n.id)) continue;
-			nodesPath.moveTo(n.x + nodeR, n.y);
-			nodesPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
+			const isDimmed = highlight !== null && !highlight.has(n.id);
+			const accent = accents?.get(n.id);
+			if (accent) {
+				addAccentNode(isDimmed ? dimAccentNodePaths : accentNodePaths, accent, n.x, n.y);
+			} else {
+				const targetPath = isDimmed && dimNodesPath ? dimNodesPath : nodesPath;
+				targetPath.moveTo(n.x + nodeR, n.y);
+				targetPath.arc(n.x, n.y, nodeR, 0, Math.PI * 2);
+			}
 		}
 		this.nodesPath = nodesPath;
+		this.dimNodesPath = dimNodesPath;
+		this.accentNodePaths = accentNodePaths;
+		this.dimAccentNodePaths = dimAccentNodePaths;
+
+		// Precompute which clusters and imp junctions touch the highlight set.
+		let highlightedImpIds: Set<string> | null = null;
+		if (highlight) {
+			highlightedImpIds = new Set<string>();
+			if (data.impLinks) {
+				for (const link of data.impLinks) {
+					if (highlight.has(link.conclusion) || link.premises.some((p) => highlight.has(p))) {
+						highlightedImpIds.add(link.id);
+					}
+				}
+			}
+			for (const e of data.edges) {
+				if (isImpNodeId(e.to) && highlight.has(e.from)) highlightedImpIds.add(e.to);
+				if (isImpNodeId(e.from) && highlight.has(e.to)) highlightedImpIds.add(e.from);
+			}
+			const hlClusters = new Set<string>();
+			for (const c of data.clusters) {
+				if (c.members.some((m) => highlight.has(m))) hlClusters.add(c.id);
+			}
+			this.highlightedClusterIds = hlClusters;
+		} else {
+			this.highlightedClusterIds = null;
+		}
 
 		// Edge shafts + arrowheads (rendering arc, owner 2026-09-30): all
 		// arrows are PLAIN single shafts — the old double-shaft glyph is
@@ -1286,6 +1549,8 @@ export class GraphCanvasRenderer {
 		const arrowLen = settings.arrowLength;
 		const shafts = new Path2D();
 		const heads = new Path2D();
+		const dimShafts = highlight ? new Path2D() : null;
+		const dimHeads = highlight ? new Path2D() : null;
 		for (const e of data.edges) {
 			if (!isVisible(e.from) || !isVisible(e.to)) continue;
 			const a = this.nodeById.get(e.from);
@@ -1295,21 +1560,30 @@ export class GraphCanvasRenderer {
 			const outOfImp = isImpNodeId(e.from);
 			const g = arrowGeometry(a, b, outOfImp ? 0 : nodeR, intoImp ? 0 : nodeR, arrowLen);
 			if (!g) continue;
-			shafts.moveTo(g.shaftFrom.x, g.shaftFrom.y);
+			const edgeHighlighted =
+				highlight === null ||
+				highlight.has(e.from) ||
+				highlight.has(e.to) ||
+				(highlightedImpIds !== null && (highlightedImpIds.has(e.from) || highlightedImpIds.has(e.to)));
+			const targetShafts = edgeHighlighted || !dimShafts ? shafts : dimShafts;
+			const targetHeads = edgeHighlighted || !dimHeads ? heads : dimHeads;
+			targetShafts.moveTo(g.shaftFrom.x, g.shaftFrom.y);
 			if (intoImp) {
 				// toRadius 0 put the tip AT the imp node's center: the
 				// headless shaft terminates there (no head triangle).
-				shafts.lineTo(g.tip.x, g.tip.y);
+				targetShafts.lineTo(g.tip.x, g.tip.y);
 			} else {
-				shafts.lineTo(g.shaftTo.x, g.shaftTo.y);
-				heads.moveTo(g.tip.x, g.tip.y);
-				heads.lineTo(g.left.x, g.left.y);
-				heads.lineTo(g.right.x, g.right.y);
-				heads.closePath();
+				targetShafts.lineTo(g.shaftTo.x, g.shaftTo.y);
+				targetHeads.moveTo(g.tip.x, g.tip.y);
+				targetHeads.lineTo(g.left.x, g.left.y);
+				targetHeads.lineTo(g.right.x, g.right.y);
+				targetHeads.closePath();
 			}
 		}
 		this.shaftsPath = shafts;
 		this.headsPath = heads;
+		this.dimShaftsPath = dimShafts;
+		this.dimHeadsPath = dimHeads;
 
 		// Cluster regions are NOT built here: they rasterize into their own
 		// low-res bitmap (see buildRegions), on their own rebuild schedule
@@ -1665,6 +1939,8 @@ export class GraphCanvasRenderer {
 		const regionAlpha = 1 - nodeAlpha;
 		const { nodeR, glowOuter } = this.world;
 
+		const highlight = this.highlightSet;
+
 		// 1. Cluster regions: one tiny world-space bitmap blit. The upscale
 		//    blur is the region softness; adjacent cluster tints blend
 		//    source-over where they overlap (decided: multiply is invisible
@@ -1672,7 +1948,14 @@ export class GraphCanvasRenderer {
 		if (this.regionCanvas && this.regionRect) {
 			const { minX, minY, w, h } = this.regionRect;
 			ctx.imageSmoothingEnabled = true;
-			ctx.drawImage(this.regionCanvas, minX, minY, w, h);
+			if (highlight) {
+				ctx.save();
+				ctx.globalAlpha = 0.35;
+				ctx.drawImage(this.regionCanvas, minX, minY, w, h);
+				ctx.restore();
+			} else {
+				ctx.drawImage(this.regionCanvas, minX, minY, w, h);
+			}
 		}
 
 		// 3. Edges: shafts + arrowheads from cached paths; width constant on
@@ -1686,24 +1969,75 @@ export class GraphCanvasRenderer {
 			ctx.fillStyle = data.colors.edge;
 			ctx.lineWidth = settings.edgeWidth / k;
 			ctx.lineCap = "round";
+			if (highlight && this.dimShaftsPath && this.dimHeadsPath) {
+				ctx.save();
+				ctx.globalAlpha = HIGHLIGHT_DIM_ALPHA;
+				ctx.stroke(this.dimShaftsPath);
+				ctx.fill(this.dimHeadsPath);
+				ctx.restore();
+			}
 			ctx.stroke(this.shaftsPath);
 			ctx.fill(this.headsPath);
 		}
 
-		// 4. Nodes: one cached Path2D, one fill.
+		// 4. Nodes: default single-Path2D fast path when no highlight/accents,
+		//    otherwise dimmed layer first followed by crisp highlighted layer.
+		const ringLineWidth = Math.max(nodeR * 0.28, 1.2 / k);
+		const drawAccentBuckets = (buckets: Map<string, { discs: Path2D; rings: Path2D }>, baseAlpha: number) => {
+			if (buckets.size === 0) return;
+			ctx.save();
+			ctx.lineWidth = ringLineWidth;
+			for (const [color, { discs, rings }] of buckets) {
+				ctx.globalAlpha = baseAlpha * ACCENT_RING_ALPHA;
+				ctx.strokeStyle = color;
+				ctx.stroke(rings);
+				ctx.globalAlpha = baseAlpha;
+				ctx.fillStyle = color;
+				ctx.fill(discs);
+			}
+			ctx.restore();
+		};
+		if (highlight) {
+			if (this.dimNodesPath) {
+				ctx.save();
+				ctx.globalAlpha = HIGHLIGHT_DIM_ALPHA;
+				ctx.fillStyle = data.colors.node;
+				ctx.fill(this.dimNodesPath);
+				ctx.restore();
+			}
+			drawAccentBuckets(this.dimAccentNodePaths, HIGHLIGHT_DIM_ALPHA);
+		}
 		ctx.fillStyle = data.colors.node;
 		ctx.fill(this.nodesPath);
+		drawAccentBuckets(this.accentNodePaths, 1);
 
 		// 6. Node labels — one global gate, faded together. World-scaled
 		// with the graph (they grow as you zoom in, Obsidian-style).
 		if (nodeAlpha > 0.01) {
 			ctx.save();
-			ctx.globalAlpha = nodeAlpha;
 			ctx.font = this.worldLabelFont;
-			for (const [id, lines] of this.labelLines) {
-				const n = this.nodeById.get(id);
-				if (!n) continue;
-				drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+			if (highlight) {
+				ctx.globalAlpha = nodeAlpha * HIGHLIGHT_DIM_ALPHA;
+				for (const [id, lines] of this.labelLines) {
+					if (highlight.has(id)) continue;
+					const n = this.nodeById.get(id);
+					if (!n) continue;
+					drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+				}
+				ctx.globalAlpha = nodeAlpha;
+				for (const [id, lines] of this.labelLines) {
+					if (!highlight.has(id)) continue;
+					const n = this.nodeById.get(id);
+					if (!n) continue;
+					drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+				}
+			} else {
+				ctx.globalAlpha = nodeAlpha;
+				for (const [id, lines] of this.labelLines) {
+					const n = this.nodeById.get(id);
+					if (!n) continue;
+					drawNameLines(ctx, n.x, n.y, lines, this.world, data.colors.label);
+				}
 			}
 			ctx.restore();
 		}
@@ -1717,9 +2051,11 @@ export class GraphCanvasRenderer {
 				? null // filtered out by search — no glow on hidden nodes
 				: this.hoverNode;
 			if (n) {
+				const rawAccent = this.nodeAccentColors?.get(n.id);
+				const glowColor = rawAccent && HEX_COLOR_RE.test(rawAccent) ? rawAccent : data.colors.node;
 				const glow = ctx.createRadialGradient(n.x, n.y, nodeR, n.x, n.y, glowOuter);
-				glow.addColorStop(0, rgbaFromHex(data.colors.node, GLOW_ALPHA * this.hoverFade));
-				glow.addColorStop(1, rgbaFromHex(data.colors.node, 0));
+				glow.addColorStop(0, rgbaFromHex(glowColor, GLOW_ALPHA * this.hoverFade));
+				glow.addColorStop(1, rgbaFromHex(glowColor, 0));
 				ctx.fillStyle = glow;
 				ctx.beginPath();
 				ctx.arc(n.x, n.y, glowOuter, 0, Math.PI * 2);
@@ -1745,7 +2081,6 @@ export class GraphCanvasRenderer {
 		// centroid line by line.
 		if (settings.clusterLabels && regionAlpha > 0.01) {
 			ctx.save();
-			ctx.globalAlpha = regionAlpha;
 			ctx.font = `${LABEL_WEIGHT} ${settings.clusterLabelSize / k}px ${data.fontFamily}`;
 			ctx.textAlign = "center";
 			ctx.textBaseline = "middle";
@@ -1754,6 +2089,9 @@ export class GraphCanvasRenderer {
 			const lineH = (settings.clusterLabelSize * REGION_LABEL_LINE_HEIGHT) / k;
 			for (const rm of this.regionMeta) {
 				if (!rm.lines) continue;
+				const clusterDimmed =
+					this.highlightedClusterIds !== null && !this.highlightedClusterIds.has(rm.id);
+				ctx.globalAlpha = clusterDimmed ? regionAlpha * HIGHLIGHT_DIM_ALPHA : regionAlpha;
 				ctx.fillStyle = `hsla(${rm.hue}, 55%, ${data.colors.clusterLightness.label}%, 0.85)`;
 				const firstOffset = (-(rm.lines.length - 1) / 2) * lineH;
 				for (let i = 0; i < rm.lines.length; i++) {

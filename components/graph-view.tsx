@@ -72,9 +72,28 @@ import { PluginGraphActions } from "@/components/plugin-chrome";
 import { SettingsSlider as SettingSlider, ThinSelect } from "@/components/settings/controls";
 import Link from "next/link";
 import { FileTextIcon, ListTreeIcon, Loader2Icon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { graphFolderIds, graphFolderVisibleIds, incrementalLayout, propositionSessionHref, type GraphCostSummary, type GraphNode, type GraphSnapshot } from "@/src/core";
+import {
+	graphFolderIds,
+	graphFolderVisibleIds,
+	incrementalLayout,
+	propositionSessionHref,
+	type GraphCostSummary,
+	type GraphNode,
+	type GraphSnapshot,
+	type Locale,
+} from "@/src/core";
 import { planCostLabel } from "@/components/usage-format";
 import { CLUSTER_LIGHTNESS, GraphCanvasRenderer, type GraphRenderSettings } from "./graph-canvas.ts";
+import {
+	buildGraphCategoryAtlas,
+	GraphCategoryNav,
+	MASTERY_STATUS_COLORS,
+	resolveInitialCategoryId,
+	type GraphCategorySubjectInput,
+	type GraphNodeStatusInfo,
+} from "@/components/graph-category-nav";
+import { useI18n } from "@/components/i18n";
+import { useSchool } from "@/components/school-context";
 import { useAppearance } from "@/components/settings/appearance";
 import { usePopoverDismiss } from "@/components/popover-dismiss";
 import { INTERACTION_LAYER_Z_BASE } from "@/components/host-dialog";
@@ -266,14 +285,25 @@ function fmtTokens(n: number | undefined): string {
 	return `${(n / 1_000_000).toFixed(2)}M`;
 }
 
-/** Relative time for run rows: "now", "12m", "3h", "2d". */
-function timeAgo(startedAt: number): string {
+/** Resolve effective locale for graph chrome: honors an explicit prop, uses
+ *  the live I18nProvider locale when mounted inside the app (defaulting to
+ *  German), and falls back to English in isolated provider-less SSR/unit tests
+ *  so existing English-string test pins keep passing. */
+function useGraphLocale(explicitLocale?: Locale): Locale {
+	const i18n = useI18n();
+	if (explicitLocale) return explicitLocale;
+	return i18n.setLocale.length > 0 ? i18n.locale : "en";
+}
+
+/** Relative time for run rows: "now"/"jetzt", "12m"/"12 Min.", "3h"/"3 Std.", "2d"/"2 T.". */
+function timeAgo(startedAt: number, isDe = false): string {
 	const mins = Math.round((Date.now() - startedAt) / 60_000);
-	if (mins < 1) return "now";
-	if (mins < 60) return `${mins}m`;
+	if (mins < 1) return isDe ? "jetzt" : "now";
+	if (mins < 60) return isDe ? `${mins} Min.` : `${mins}m`;
 	const hours = Math.round(mins / 60);
-	if (hours < 24) return `${hours}h`;
-	return `${Math.round(hours / 24)}d`;
+	if (hours < 24) return isDe ? `${hours} Std.` : `${hours}h`;
+	const days = Math.round(hours / 24);
+	return isDe ? `${days} T.` : `${days}d`;
 }
 
 /** Run/stage cost at 3 decimals (pipeline pennies are real money at this
@@ -322,8 +352,10 @@ export function displayCostTotals(costs: Pick<GraphCostSummary, "stages">): {
  */
 /** Exported for the chains home (graph rendering off, owner
  * 2026-10-06): the same bare cumulative-dollars pill + panel. */
-export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
+export function GraphCostControl({ costs, locale }: { costs: GraphCostSummary; locale?: Locale }) {
 	const [open, setOpen] = useState(false);
+	const effectiveLocale = useGraphLocale(locale);
+	const isDe = effectiveLocale === "de";
 	// Click anywhere outside (or Escape) closes the panel — the root
 	// wraps button + panel, so the toggle itself keeps working.
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -333,7 +365,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 		<div ref={rootRef} className="relative">
 			<Hint
 				// Trimmed (owner, subtlety round 2026-09-25).
-				label="Graph costs — click for details"
+				label={isDe ? "Graph-Kosten — klicken für Details" : "Graph costs — click for details"}
 				side="bottom"
 			>
 				<button
@@ -349,7 +381,7 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
 			</Hint>
 			{open && (
 				<div ref={panelRef} style={{ zIndex: INTERACTION_LAYER_Z_BASE + popupLayer.order }} className="absolute right-0 top-full mt-2 max-h-[60vh] overflow-y-auto">
-					<GraphCostPanel costs={costs} />
+					<GraphCostPanel costs={costs} isDe={isDe} />
 				</div>
 			)}
 		</div>
@@ -366,24 +398,25 @@ export function GraphCostControl({ costs }: { costs: GraphCostSummary }) {
  * not tracked anymore — the headline sums the displayed stages only and
  * naming-kind runs never reach the list.
  */
-function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
+function GraphCostPanel({ costs, isDe = false }: { costs: GraphCostSummary; isDe?: boolean }) {
 	const stageRows: [string, GraphCostSummary["stages"]["extraction"]][] = [
-		["Extraction", costs.stages.extraction],
-		["Audit", costs.stages.audit],
+		[isDe ? "Extraktion" : "Extraction", costs.stages.extraction],
+		[isDe ? "Prüfung" : "Audit", costs.stages.audit],
 	];
 	// The displayed figures come from displayCostTotals (naming excluded —
 	// the pill and this panel must agree).
 	const { unpricedRuns } = displayCostTotals(costs);
+	const unpricedLabel = isDe ? "ohne Preis" : "unpriced";
 	return (
 		<div className="w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border bg-card/95 p-3 text-xs shadow-lg backdrop-blur">
 			<div className="mb-2 flex items-baseline justify-between">
 				<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-					Graph pipeline costs
+					{isDe ? "Graph-Pipeline-Kosten" : "Graph pipeline costs"}
 				</span>
 				<span className="text-foreground tabular-nums">
 					{graphUsageLabel(costs)}
 					{unpricedRuns > 0 && (
-						<span className="text-muted-foreground"> · {unpricedRuns} unpriced</span>
+						<span className="text-muted-foreground"> · {unpricedRuns} {unpricedLabel}</span>
 					)}
 				</span>
 			</div>
@@ -394,7 +427,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 						<span className="min-w-0 text-right tabular-nums">
 							{fmtRunCost(stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) <= 0 ? null : stage.dollars, graphProviders(stage))}
 							{stage.unpricedRuns > 0 && (stage.runs - stage.unpricedRuns - (stage.subscriptionRuns ?? 0) > 0 || (stage.subscriptionRuns ?? 0) > 0) && (
-								<span className="text-muted-foreground"> +{stage.unpricedRuns} unpriced</span>
+								<span className="text-muted-foreground"> +{stage.unpricedRuns} {unpricedLabel}</span>
 							)}
 							<span className="text-muted-foreground">
 								{" "}
@@ -408,7 +441,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 				{costs.runs.map((run) => (
 						<div key={run.startedAt} className="flex items-baseline justify-between gap-2 text-[11px]">
 							<span className="min-w-0 flex-1 truncate text-muted-foreground">
-								<span className="text-foreground/70">{timeAgo(run.startedAt)}</span>{" "}
+								<span className="text-foreground/70">{timeAgo(run.startedAt, isDe)}</span>{" "}
 								{run.title}
 								{run.merged && (
 									<span className="text-muted-foreground">
@@ -417,7 +450,7 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 									</span>
 								)}
 							</span>
-							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? " +1 unpriced" : ""}</span>
+							<span className="shrink-0 tabular-nums">{fmtRunCost(run.dollars, graphProviders(run))}{run.dollars === null && run.subscriptionRuns === 1 ? ` +1 ${unpricedLabel}` : ""}</span>
 						</div>
 					))}
 			</div>
@@ -434,11 +467,14 @@ function GraphCostPanel({ costs }: { costs: GraphCostSummary }) {
 function GraphSettingsControl({
 	settings,
 	changeSettings,
+	locale,
 }: {
 	settings: GraphRenderSettings;
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
+	locale?: Locale;
 }) {
 	const [open, setOpen] = useState(false);
+	const isDe = useGraphLocale(locale) === "de";
 	// Click anywhere outside (or Escape) closes the panel (2026-09-17) —
 	// the root wraps button + panel, so the toggle itself keeps working.
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -450,7 +486,7 @@ function GraphSettingsControl({
 		<div ref={rootRef} className="relative">
 			<Hint
 				// User language (tooltip wave) — "rendering" is internal.
-				label="Graph display settings"
+				label={isDe ? "Darstellungseinstellungen" : "Graph display settings"}
 				side="bottom"
 			>
 				<button
@@ -483,7 +519,7 @@ function GraphSettingsControl({
 							    number — src/core/render-settings.ts). Physics keeps the
 							    fine-grained log sliders (step 5). */}
 							<SettingSlider
-								label="Node size"
+								label={isDe ? "Knotengröße" : "Node size"}
 								min={0}
 								max={100}
 								step={10}
@@ -493,7 +529,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, nodeSize: fromLadderPosition(p, NODE_SIZE_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Edge width"
+								label={isDe ? "Kantenbreite" : "Edge width"}
 								min={0}
 								max={100}
 								step={10}
@@ -503,7 +539,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, edgeWidth: fromLadderPosition(p, EDGE_WIDTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Arrowhead size"
+								label={isDe ? "Pfeilgröße" : "Arrowhead size"}
 								min={0}
 								max={100}
 								step={10}
@@ -513,7 +549,7 @@ function GraphSettingsControl({
 									changeSettings((cur) => ({ ...cur, arrowLength: fromLadderPosition(p, ARROW_LENGTH_LADDER) }))}
 							/>
 							<SettingSlider
-								label="Label size"
+								label={isDe ? "Schriftgröße" : "Label size"}
 								min={0}
 								max={100}
 								step={10}
@@ -524,7 +560,7 @@ function GraphSettingsControl({
 							/>
 							{/* Display is absolute (ratio / 0.5): "1×" is the default, dead-center (owner, 2026-10-07). */}
 							<SettingSlider
-								label="Labels until zoom"
+								label={isDe ? "Beschriftungen bis Zoom" : "Labels until zoom"}
 								min={0}
 								max={100}
 								step={10}
@@ -542,10 +578,10 @@ function GraphSettingsControl({
 						    the paint. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Regions
+								{isDe ? "Bereiche" : "Regions"}
 							</span>
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Background colors</span>
+								<span>{isDe ? "Hintergrundfarben" : "Background colors"}</span>
 								<input
 									type="checkbox"
 									checked={settings.regions.enabled}
@@ -558,7 +594,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Dilation"
+								label={isDe ? "Ausdehnung" : "Dilation"}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -572,7 +608,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Blur"
+								label={isDe ? "Weichzeichnung" : "Blur"}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -587,7 +623,7 @@ function GraphSettingsControl({
 								}
 							/>
 							<SettingSlider
-								label="Edge alpha"
+								label={isDe ? "Randtransparenz" : "Edge alpha"}
 								disabled={!regionTuning.enabled}
 								min={0}
 								max={100}
@@ -601,8 +637,8 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<div className={`flex items-center justify-between gap-2 text-[11px] text-muted-foreground${!regionTuning.enabled ? " opacity-40" : ""}`}>
-								<span>Bitmap resolution</span>
-								<ThinSelect ariaLabel="Bitmap resolution" disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
+								<span>{isDe ? "Bitmap-Auflösung" : "Bitmap resolution"}</span>
+								<ThinSelect ariaLabel={isDe ? "Bitmap-Auflösung" : "Bitmap resolution"} disabled={!regionTuning.enabled} value={String(regionTuning.bitmap)}
 									options={REGION_BITMAP_OPTIONS.map(o => ({ value: String(o), label: String(o) }))}
 									onChange={value => changeSettings(cur => ({ ...cur, regions: { ...cur.regions, bitmap: Number(value) } }))} />
 							</div>
@@ -612,7 +648,7 @@ function GraphSettingsControl({
 							    their own clusterLabels toggle. Size is screen px
 							    (constant at any zoom, unlike node labels). */}
 							<label className="flex cursor-pointer items-center justify-between text-[11px] text-muted-foreground">
-								<span>Cluster labels</span>
+								<span>{isDe ? "Cluster-Beschriftungen" : "Cluster labels"}</span>
 								<input
 									type="checkbox"
 									checked={settings.clusterLabels}
@@ -621,7 +657,7 @@ function GraphSettingsControl({
 								/>
 							</label>
 							<SettingSlider
-								label="Cluster label size"
+								label={isDe ? "Cluster-Schriftgröße" : "Cluster label size"}
 								disabled={!settings.clusterLabels}
 								min={0}
 								max={100}
@@ -647,10 +683,10 @@ function GraphSettingsControl({
 						    anchor + its gray-out-able controls last. */}
 						<div className="mt-1.5 flex flex-col gap-1.5 border-t pt-1.5">
 							<span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-								Physics
+								{isDe ? "Physik" : "Physics"}
 							</span>
 							<SettingSlider
-								label="Node repulsion"
+								label={isDe ? "Knoten-Abstoßung" : "Node repulsion"}
 								min={0}
 								max={100}
 								step={5}
@@ -663,7 +699,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge attraction"
+								label={isDe ? "Kanten-Anziehung" : "Edge attraction"}
 								min={0}
 								max={100}
 								step={5}
@@ -676,7 +712,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Edge length"
+								label={isDe ? "Kantenlänge" : "Edge length"}
 								min={0}
 								max={100}
 								step={5}
@@ -689,7 +725,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Central pull"
+								label={isDe ? "Zentrale Anziehung" : "Central pull"}
 								min={0}
 								max={100}
 								step={5}
@@ -702,12 +738,12 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Cluster pull"
+								label={isDe ? "Cluster-Anziehung" : "Cluster pull"}
 								min={0}
 								max={100}
 								step={5}
 								value={toOffSliderPosition(physicsTuning.clusterPull, CLUSTER_PULL_RANGE.min, CLUSTER_PULL_RANGE.max)}
-								display={physicsTuning.clusterPull <= 0 ? "off" : sizeDisplay(physicsTuning.clusterPull)}
+								display={physicsTuning.clusterPull <= 0 ? (isDe ? "aus" : "off") : sizeDisplay(physicsTuning.clusterPull)}
 								onChange={(p) =>
 									changeSettings((cur) => ({
 										...cur,
@@ -715,7 +751,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Friction"
+								label={isDe ? "Reibung" : "Friction"}
 								min={0}
 								max={100}
 								step={5}
@@ -732,13 +768,17 @@ function GraphSettingsControl({
 							    controls at the very bottom — the grayed group reads
 							    as a self-contained sub-section. */}
 							<div className="flex items-center justify-between gap-2 text-xs">
-								Depth anchor
-								<ThinSelect ariaLabel="Depth anchor" value={physicsTuning.depthMode}
-									options={[{ value: "off", label: "Off" }, { value: "vertical", label: "Vertical (up)" }, { value: "radial", label: "Radial (outward)" }]}
+								{isDe ? "Tiefenanker" : "Depth anchor"}
+								<ThinSelect ariaLabel={isDe ? "Tiefenanker" : "Depth anchor"} value={physicsTuning.depthMode}
+									options={[
+										{ value: "off", label: isDe ? "Aus" : "Off" },
+										{ value: "vertical", label: isDe ? "Vertikal (oben)" : "Vertical (up)" },
+										{ value: "radial", label: isDe ? "Radial (außen)" : "Radial (outward)" },
+									]}
 									onChange={depthMode => changeSettings(cur => ({ ...cur, physics: { ...cur.physics, depthMode } }))} />
 							</div>
 							<SettingSlider
-								label="Depth strength"
+								label={isDe ? "Tiefenstärke" : "Depth strength"}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -752,7 +792,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Depth spacing"
+								label={isDe ? "Tiefenabstand" : "Depth spacing"}
 								disabled={physicsTuning.depthMode === "off"}
 								min={0}
 								max={100}
@@ -766,7 +806,7 @@ function GraphSettingsControl({
 									}))}
 							/>
 							<SettingSlider
-								label="Base ring radius"
+								label={isDe ? "Basisring-Radius" : "Base ring radius"}
 								disabled={physicsTuning.depthMode !== "radial"}
 								min={0}
 								max={100}
@@ -806,6 +846,8 @@ export function GraphChromeRow({
 	settings,
 	changeSettings,
 	onOpenChains,
+	hideNotesImport = false,
+	locale,
 }: {
 	isEmpty: boolean;
 	query: string;
@@ -821,14 +863,19 @@ export function GraphChromeRow({
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
 	onOpenChains: () => void;
+	/** Hide the notes/files import control (e.g. in student mode). */
+	hideNotesImport?: boolean;
+	locale?: Locale;
 }) {
+	const effectiveLocale = useGraphLocale(locale);
+	const isDe = effectiveLocale === "de";
 	return (
 		<>
 			{!isEmpty && (
 				<div className="graph-chrome-fade-in w-56 min-w-0 shrink rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint
 						// ⌘F focuses node search (surface-scoped registry action).
-						label="Search nodes"
+						label={isDe ? "Knoten durchsuchen" : "Search nodes"}
 						action="find"
 						side="bottom"
 					>
@@ -838,22 +885,24 @@ export function GraphChromeRow({
 							ref={searchInputRef}
 							value={query}
 							onChange={(e) => onQuery(e.target.value)}
-							placeholder="Search nodes…"
-							aria-label="Search nodes"
+							placeholder={isDe ? "Knoten durchsuchen…" : "Search nodes…"}
+							aria-label={isDe ? "Knoten durchsuchen" : "Search nodes"}
 							spellCheck={false}
 							className="h-7 w-full rounded-lg border bg-background pl-8 text-xs outline-none placeholder:text-muted-foreground focus:border-ring"
 						/>
 					</div>
 					</Hint>
 					{noMatch && (
-						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">No matching nodes.</div>
+						<div className="px-1.5 pt-1 text-[11px] text-muted-foreground">
+							{isDe ? "Keine passenden Knoten." : "No matching nodes."}
+						</div>
 					)}
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
 			    container (36px band), between the search and Import. */}
 			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
-					<Hint label="Every reasoning chain" side="bottom">
+					<Hint label={isDe ? "Alle Argumentationsketten" : "Every reasoning chain"} side="bottom">
 						<button
 							type="button"
 							onClick={onOpenChains}
@@ -861,13 +910,13 @@ export function GraphChromeRow({
 							className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs text-muted-foreground transition-colors hover:bg-accent"
 						>
 							<ListTreeIcon className="size-3" />
-							Chains
+							{isDe ? "Ketten" : "Chains"}
 						</button>
 					</Hint>
 				</div>
 			{/* Import notes — its own container (36px, header band); ALWAYS
-			    rendered (the empty-graph ruling above — the entry point). */}
-			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			    rendered unless explicitly hidden (e.g. student mode). */}
+			{!hideNotesImport && <NotesImportControl importing={importing} onImportFiles={onImportFiles} />}
 			{!isEmpty && (
 				// Rendering settings — own component; the gear toggles it. The
 				// gear sits at the far right (owner, round 3) so its panel drops
@@ -875,7 +924,7 @@ export function GraphChromeRow({
 				// is a plain shrink-0 flex child — the panel itself positions
 				// within GraphSettingsControl's own relative root, unaffected.
 				<div className="graph-chrome-fade-in shrink-0">
-					<GraphSettingsControl settings={settings} changeSettings={changeSettings} />
+					<GraphSettingsControl settings={settings} changeSettings={changeSettings} locale={effectiveLocale} />
 				</div>
 			)}
 		</>
@@ -891,15 +940,26 @@ export function GraphChromeRow({
 const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 /** The empty graph keeps the first action clear without zero-valued statistics. */
-export function GraphEmptyState() {
+export function GraphEmptyState({ locale }: { locale?: Locale } = {}) {
+	const isDe = useGraphLocale(locale) === "de";
 	return (
 		<div className="flex h-full w-full items-center justify-center px-4">
 			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
 				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-				<div className="text-lg font-medium text-foreground">Knowledge graph</div>
+				<div className="text-lg font-medium text-foreground">
+					{isDe ? "Wissensgraph" : "Knowledge graph"}
+				</div>
 				<div className="max-w-sm text-sm">
-					<p>Start a session to begin learning.</p>
-					<p className="mt-1 text-xs">Attach your material with the paperclip or drag and drop.</p>
+					<p>
+						{isDe
+							? "Starte eine Lernsitzung oder wähle ein Thema aus deinem Lernplan."
+							: "Start a session to begin learning."}
+					</p>
+					<p className="mt-1 text-xs">
+						{isDe
+							? "Material kannst du über die Büroklammer oder per Drag-and-Drop anhängen."
+							: "Attach your material with the paperclip or drag and drop."}
+					</p>
 				</div>
 			</div>
 		</div>
@@ -958,6 +1018,10 @@ export function GraphView({
 	onPracticeSelectionChange,
 	onChainSelectClose,
 	folderFilterSlot,
+	hideNotesImport = false,
+	locale,
+	initialCategoryId = null,
+	initialNodeId = null,
 }: {
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
@@ -971,7 +1035,18 @@ export function GraphView({
 	practiceSelection?: ReadonlySet<string>;
 	onPracticeSelectionChange?: (nodes: { id: string; name: string; statement: string }[]) => void;
 	onChainSelectClose?: () => void;
+	/** Optional flag to hide the notes/files import control (e.g. student mode). */
+	hideNotesImport?: boolean;
+	/** Explicit locale override (falls back to I18nProvider, or English in isolated tests). */
+	locale?: Locale;
+	/** Optional deep-link category target (`?fach=<subjectId|folderId|name>`). */
+	initialCategoryId?: string | null;
+	/** Optional deep-link node target (`?knoten=<nodeId>`). */
+	initialNodeId?: string | null;
 }) {
+	const effectiveLocale = useGraphLocale(locale);
+	const isDe = effectiveLocale === "de";
+	const school = useSchool();
 	const containerRef = useRef<HTMLDivElement | null>(null);
 	const interactions = useInteractionLayers();
 	const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1242,7 +1317,7 @@ export function GraphView({
 	   detail card reads the fresh title. Unlabeled clusters keep their
 	   hull-only silence — the null-label guard lives in the channel
 	   (applyClusterLabels): a rename can't reach a gone record. */
-	const [, setLabelTick] = useState(0);
+	const [labelTick, setLabelTick] = useState(0);
 	useEffect(() => {
 		const onRenamed = (e: Event) => {
 			const { id, title } = (e as CustomEvent<{ id?: string; title?: string }>).detail ?? {};
@@ -1321,6 +1396,223 @@ export function GraphView({
 		};
 	}, [snapshot]);
 
+	// Category & Cluster Navigation + Mastery Status overlay
+	const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
+	const [activeClusterId, setActiveClusterId] = useState<string | null>(null);
+	const [isolateActive, setIsolateActive] = useState(true);
+	const [showMasteryColors, setShowMasteryColors] = useState(true);
+	const pendingSelectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const clearPendingSelect = useCallback(() => {
+		if (pendingSelectTimerRef.current !== null) {
+			clearTimeout(pendingSelectTimerRef.current);
+			pendingSelectTimerRef.current = null;
+		}
+	}, []);
+	useEffect(() => clearPendingSelect, [clearPendingSelect]);
+
+	// Normalize optional snapshot fields defensively (synthetic test fixtures
+	// may omit propositions/chains/sessions/fileSources).
+	const safeSnapshot = useMemo<GraphSnapshot | null>(() => {
+		if (!snapshot) return null;
+		const rawProps = snapshot.propositions ?? snapshot.nodes ?? [];
+		const propositions = rawProps.map((n) => ({
+			...n,
+			provenance: n.provenance ?? [],
+		}));
+		return {
+			...snapshot,
+			propositions,
+			chains: snapshot.chains ?? [],
+			sessions: snapshot.sessions ?? {},
+			fileSources: snapshot.fileSources ?? {},
+			nodeSessions: snapshot.nodeSessions ?? {},
+			clusters: snapshot.clusters ?? [],
+		};
+	}, [snapshot]);
+
+	const schoolSubjects = useMemo<GraphCategorySubjectInput[]>(
+		() =>
+			(school.state?.subjects ?? []).map((s) => ({
+				id: s.id,
+				name: s.name,
+				hue: s.hue,
+				...(s.folderId ? { folderId: s.folderId } : {}),
+				...(s.shortCode ? { shortCode: s.shortCode } : {}),
+			})),
+		[school.state?.subjects],
+	);
+
+	const nodeStatuses = useMemo<Record<string, GraphNodeStatusInfo>>(() => {
+		const result: Record<string, GraphNodeStatusInfo> = {};
+		const sessionLinks = school.state?.sessionLinks;
+		const matrix = school.overview?.matrix;
+		if (!safeSnapshot || !sessionLinks || !matrix) return result;
+		for (const node of safeSnapshot.propositions) {
+			const sessionIds = safeSnapshot.nodeSessions[node.id] ?? [];
+			let hasStruggling = false;
+			let hasCompleted = false;
+			let hasInProgress = false;
+			for (const sessionId of sessionIds) {
+				const link = sessionLinks[sessionId];
+				if (!link) continue;
+				const progress = matrix[link.studentId]?.[link.topicId];
+				if (!progress) continue;
+				if (progress.status === "struggling") hasStruggling = true;
+				else if (progress.status === "completed") hasCompleted = true;
+				else if (progress.status === "in_progress") hasInProgress = true;
+			}
+			result[node.id] = {
+				status: hasStruggling
+					? "struggling"
+					: hasCompleted
+						? "mastered"
+						: hasInProgress
+							? "in_progress"
+							: "neutral",
+			};
+		}
+		return result;
+	}, [safeSnapshot, school.state?.sessionLinks, school.overview?.matrix]);
+
+	const hasMasteryData = useMemo(
+		() => Object.values(nodeStatuses).some((info) => info.status !== "neutral"),
+		[nodeStatuses],
+	);
+
+	const atlas = useMemo(() => {
+		void labelTick;
+		if (!safeSnapshot || safeSnapshot.nodes.length === 0) return [];
+		return buildGraphCategoryAtlas({
+			snapshot: safeSnapshot,
+			organization,
+			subjects: schoolSubjects,
+			nodeStatuses,
+			locale: effectiveLocale,
+		});
+	}, [safeSnapshot, organization, schoolSubjects, nodeStatuses, effectiveLocale, labelTick]);
+
+	// Clear active category/cluster if it disappears after a graph update.
+	useEffect(() => {
+		if (activeCategoryId === null) return;
+		const cat = atlas.find((c) => c.id === activeCategoryId);
+		if (!cat) {
+			setActiveCategoryId(null);
+			setActiveClusterId(null);
+			return;
+		}
+		if (activeClusterId !== null && !cat.clusters.some((cl) => cl.id === activeClusterId)) {
+			setActiveClusterId(null);
+		}
+	}, [atlas, activeCategoryId, activeClusterId]);
+
+	const activeFocusNodeIds = useMemo<Set<string> | null>(() => {
+		if (!activeCategoryId) return null;
+		const cat = atlas.find((c) => c.id === activeCategoryId);
+		if (!cat) return null;
+		if (activeClusterId) {
+			const cluster = cat.clusters.find((cl) => cl.id === activeClusterId);
+			if (cluster) return new Set(cluster.nodeIds);
+		}
+		return new Set(cat.nodeIds);
+	}, [atlas, activeCategoryId, activeClusterId]);
+
+	const handleSelectCategory = useCallback(
+		(categoryId: string | null) => {
+			clearPendingSelect();
+			setActiveCategoryId(categoryId);
+			setActiveClusterId(null);
+			if (categoryId === null) {
+				rendererRef.current?.setHighlightSet(null);
+				rendererRef.current?.resetView(380);
+				return;
+			}
+			const cat = atlas.find((c) => c.id === categoryId);
+			if (!cat || cat.nodeIds.length === 0) return;
+			const ids = new Set(cat.nodeIds);
+			rendererRef.current?.focusNodes(ids, 420);
+			rendererRef.current?.setHighlightSet(isolateActive ? ids : null);
+		},
+		[atlas, clearPendingSelect, isolateActive],
+	);
+
+	const handleSelectCluster = useCallback(
+		(categoryId: string, clusterId: string) => {
+			clearPendingSelect();
+			setActiveCategoryId(categoryId);
+			setActiveClusterId(clusterId);
+			const cat = atlas.find((c) => c.id === categoryId);
+			const cluster = cat?.clusters.find((cl) => cl.id === clusterId);
+			if (!cluster || cluster.nodeIds.length === 0) return;
+			const ids = new Set(cluster.nodeIds);
+			rendererRef.current?.focusNodes(ids, 420);
+			rendererRef.current?.setHighlightSet(isolateActive ? ids : null);
+		},
+		[atlas, clearPendingSelect, isolateActive],
+	);
+
+	const handleSelectNode = useCallback(
+		(nodeId: string) => {
+			clearPendingSelect();
+			const snap = snapshotRef.current;
+			const node = snap?.nodes.find((n) => n.id === nodeId);
+			if (!snap || !node) return;
+			if (isolateActive && activeFocusNodeIds && !activeFocusNodeIds.has(nodeId)) {
+				setActiveCategoryId(null);
+				setActiveClusterId(null);
+				rendererRef.current?.setHighlightSet(null);
+			}
+			const focused = rendererRef.current?.focusNodes(new Set([nodeId]), 380) ?? false;
+			const openCard = () => {
+				const latest = snapshotRef.current;
+				const latestNode = latest?.nodes.find((n) => n.id === nodeId);
+				const container = containerRef.current;
+				if (!latest || !latestNode || !container) return;
+				setSelected({
+					node: latestNode,
+					sourceIds: latest.nodeSessions[latestNode.id] ?? [],
+					anchor: { x: container.clientWidth / 2, y: container.clientHeight / 2 },
+				});
+			};
+			if (focused) {
+				pendingSelectTimerRef.current = setTimeout(() => {
+					pendingSelectTimerRef.current = null;
+					openCard();
+				}, 400);
+			} else {
+				openCard();
+			}
+		},
+		[activeFocusNodeIds, clearPendingSelect, isolateActive],
+	);
+
+	const handleToggleIsolate = useCallback(() => {
+		setIsolateActive((prev) => {
+			const next = !prev;
+			rendererRef.current?.setHighlightSet(next && activeFocusNodeIds ? activeFocusNodeIds : null);
+			return next;
+		});
+	}, [activeFocusNodeIds]);
+
+	const handleToggleMasteryColors = useCallback(() => {
+		setShowMasteryColors((prev) => !prev);
+	}, []);
+
+	const handleZoomIn = useCallback(() => {
+		rendererRef.current?.zoomBy(1.35, 220);
+	}, []);
+
+	const handleZoomOut = useCallback(() => {
+		rendererRef.current?.zoomBy(1 / 1.35, 220);
+	}, []);
+
+	const handleResetView = useCallback(() => {
+		clearPendingSelect();
+		setActiveCategoryId(null);
+		setActiveClusterId(null);
+		rendererRef.current?.setHighlightSet(null);
+		rendererRef.current?.resetView(380);
+	}, [clearPendingSelect]);
+
 	// Construct the renderer once the canvas exists; destroy when it goes
 	// away (the empty-graph placeholder replaces it). The callbacks are
 	// created once and read through refs, so they never go stale.
@@ -1378,7 +1670,10 @@ export function GraphView({
 						anchor: pos,
 					});
 				},
-				onStageClick: () => setSelected(null),
+				onStageClick: () => {
+					clearPendingSelect();
+					setSelected(null);
+				},
 				// Right-click → the node context menu (node interlude). Null
 				// (empty stage) closes a stale menu; a pick opens one anchored
 				// at the pointer. The name comes from the snapshot — what the
@@ -1502,6 +1797,103 @@ export function GraphView({
 		physicsRendererRef.current = renderer;
 	}, [physicsTuning, isEmpty]);
 
+	// Feed #6 — focus highlight set for category/cluster isolation.
+	useEffect(() => {
+		rendererRef.current?.setHighlightSet(isolateActive && activeFocusNodeIds ? activeFocusNodeIds : null);
+	}, [isolateActive, activeFocusNodeIds, isEmpty]);
+
+	// Feed #7 — mastery status accent rings on nodes.
+	useEffect(() => {
+		const renderer = rendererRef.current;
+		if (!renderer) return;
+		if (!showMasteryColors || !hasMasteryData) {
+			renderer.setNodeAccentColors(null);
+			return;
+		}
+		const colorMap = new Map<string, string>();
+		for (const [nodeId, info] of Object.entries(nodeStatuses)) {
+			if (info.status === "mastered") colorMap.set(nodeId, MASTERY_STATUS_COLORS.mastered);
+			else if (info.status === "in_progress") colorMap.set(nodeId, MASTERY_STATUS_COLORS.in_progress);
+			else if (info.status === "struggling") colorMap.set(nodeId, MASTERY_STATUS_COLORS.struggling);
+		}
+		renderer.setNodeAccentColors(colorMap.size > 0 ? colorMap : null);
+	}, [nodeStatuses, showMasteryColors, hasMasteryData, isEmpty]);
+
+	// Deep-link activation (?fach=<subjectId> or ?knoten=<nodeId>):
+	// Runs after Feed #1 (setData) so rendererRef already has node positions.
+	// Fires once per initial target once the matching category or node resolves.
+	const deepLinkTargetKey = useMemo(() => {
+		const cat = initialCategoryId?.trim() || "";
+		const node = initialNodeId?.trim() || "";
+		if (!cat && !node) return null;
+		return `${cat}\0${node}`;
+	}, [initialCategoryId, initialNodeId]);
+	const appliedDeepLinkRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (!deepLinkTargetKey) {
+			appliedDeepLinkRef.current = null;
+			return;
+		}
+		if (appliedDeepLinkRef.current === deepLinkTargetKey) return;
+		if (isEmpty || !snapshot || !rendererRef.current) return;
+
+		const trimmedCategory = initialCategoryId?.trim() || "";
+		const trimmedNode = initialNodeId?.trim() || "";
+
+		if (trimmedCategory) {
+			const matchedCategoryId = resolveInitialCategoryId(atlas, trimmedCategory);
+			if (matchedCategoryId) {
+				appliedDeepLinkRef.current = deepLinkTargetKey;
+				handleSelectCategory(matchedCategoryId);
+				return;
+			}
+			// Wait for source organization / school subjects before giving up on
+			// category matching and falling through to initialNodeId.
+			if (!sourceDirectoryState || school.loading) return;
+		}
+
+		if (trimmedNode && snapshot.nodes.some((n) => n.id === trimmedNode)) {
+			appliedDeepLinkRef.current = deepLinkTargetKey;
+			handleSelectNode(trimmedNode);
+		}
+	}, [
+		deepLinkTargetKey,
+		initialCategoryId,
+		initialNodeId,
+		isEmpty,
+		snapshot,
+		atlas,
+		sourceDirectoryState,
+		school.loading,
+		handleSelectCategory,
+		handleSelectNode,
+	]);
+
+	// Escape resets focused category/cluster back to the full graph view,
+	// unless an input/textarea is focused or a detail card / chains overlay /
+	// popup / dialog is open.
+	useEffect(() => {
+		if (activeCategoryId === null) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			if (selected !== null || chainsOpen || ctxNode !== null || deletingNode !== null) return;
+			const topLayer = interactions.getTopLayer();
+			if (topLayer && (topLayer.kind === "popup" || topLayer.kind === "modal")) return;
+			const activeEl = document.activeElement;
+			if (
+				activeEl instanceof HTMLInputElement ||
+				activeEl instanceof HTMLTextAreaElement ||
+				activeEl instanceof HTMLSelectElement ||
+				(activeEl instanceof HTMLElement && activeEl.isContentEditable)
+			) {
+				return;
+			}
+			handleResetView();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [activeCategoryId, selected, chainsOpen, ctxNode, deletingNode, interactions, handleResetView]);
+
 	// Position the detail card: below the clicked node, flipped above near
 	// the bottom edge, clamped horizontally. Measure before paint, then keep
 	// the same placement policy when rich content or the container resizes.
@@ -1525,10 +1917,10 @@ export function GraphView({
 				<div className="h-full w-full" aria-busy="true" />
 			) : snapshot === null ? (
 				<div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-muted-foreground" role="status">
-					Unable to load knowledge graph.
+					{isDe ? "Wissensgraph konnte nicht geladen werden." : "Unable to load knowledge graph."}
 				</div>
 			) : isEmpty ? (
-				<GraphEmptyState />
+				<GraphEmptyState locale={effectiveLocale} />
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -1544,6 +1936,29 @@ export function GraphView({
 						/>
 					)}
 				</div>
+			)}
+
+			{/* Category / Cluster Atlas navigation + zoom & mastery toolbar.
+			    Mounted before the top-right chrome, detail card, and chain overlay
+			    so dropdowns, detail cards, and full-bleed overlays paint above it. */}
+			{!isEmpty && snapshot && (
+				<GraphCategoryNav
+					atlas={atlas}
+					activeCategoryId={activeCategoryId}
+					activeClusterId={activeClusterId}
+					isolateActive={isolateActive}
+					showMasteryColors={showMasteryColors}
+					hasMasteryData={hasMasteryData}
+					onSelectCategory={handleSelectCategory}
+					onSelectCluster={handleSelectCluster}
+					onSelectNode={handleSelectNode}
+					onToggleIsolate={handleToggleIsolate}
+					onToggleMasteryColors={handleToggleMasteryColors}
+					onZoomIn={handleZoomIn}
+					onZoomOut={handleZoomOut}
+					onResetView={handleResetView}
+					locale={effectiveLocale}
+				/>
 			)}
 
 			{/* The node context menu (node interlude): Delete is its one action
@@ -1567,7 +1982,7 @@ export function GraphView({
 						}}
 						className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 					>
-						Delete
+						{isDe ? "Löschen" : "Delete"}
 					</button>
 				</MenuShell>
 			)}
@@ -1641,6 +2056,8 @@ export function GraphView({
 					settings={settings}
 					changeSettings={changeSettings}
 					onOpenChains={() => setChainsOpen(true)}
+					hideNotesImport={hideNotesImport}
+					locale={effectiveLocale}
 				/>
 			</div>
 
@@ -1652,7 +2069,7 @@ export function GraphView({
 			    row so narrow windows can never push it over the composer
 			    the way the old bottom-left stack did; the whole top-right
 			    cluster is one column, right-aligned. */}
-			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} />}
+			{costs && costs.runs.length > 0 && <GraphCostControl costs={costs} locale={effectiveLocale} />}
 			{pipelineRuns.map((run) => (
 				<div
 					key={run.id}
@@ -1680,7 +2097,9 @@ export function GraphView({
 					<NodeCardText name={selected.node.name} statement={selected.node.statement} />
 					{selected.sourceIds.length > 0 ? (
 						<div className="mt-3 flex flex-col gap-1">
-							<div className="text-xs text-muted-foreground">Sessions</div>
+							<div className="text-xs text-muted-foreground">
+								{isDe ? "Sitzungen" : "Sessions"}
+							</div>
 							{selected.sourceIds.map((sourceId) => {
 								// An imported-notes file: a STATIC entry — the path,
 								// plain text, never a link (no session to open).
@@ -1709,7 +2128,9 @@ export function GraphView({
 							})}
 						</div>
 					) : (
-						<div className="mt-3 text-xs text-muted-foreground">No sessions recorded.</div>
+						<div className="mt-3 text-xs text-muted-foreground">
+							{isDe ? "Keine Sitzungen verknüpft." : "No sessions recorded."}
+						</div>
 					)}
 				</div>
 			)}
