@@ -107,11 +107,11 @@ describe("demo classroom seed & progress matrix", () => {
 		const seed = buildDemoClassroomSeed(new Date("2026-12-24T12:00:00Z"));
 		const { schoolState, demoChats, demoGraphNodes, demoGraphChains, demoOrganization } = seed;
 
-		assert.equal(schoolState.classes.length, 1);
+		assert.equal(schoolState.classes.length, 3);
 		assert.equal(schoolState.classes[0]?.name, "Klasse 9b");
 		assert.equal(schoolState.subjects.length, 4);
-		assert.equal(schoolState.topics.length, 8);
-		assert.equal(schoolState.students.length, 5);
+		assert.equal(schoolState.topics.filter((t) => t.classId === "cls_9b").length, 8);
+		assert.equal(schoolState.students.filter((s) => s.classId === "cls_9b").length, 5);
 		assert.equal(demoChats.length, 10);
 		assert.equal(demoGraphNodes.length, 24);
 		assert.equal(demoGraphChains.length, 18);

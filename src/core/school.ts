@@ -59,6 +59,13 @@ export interface TeacherGuidance {
 	allowPracticeMode: boolean;
 }
 
+export interface CurriculumGoal {
+	id: string;
+	title: string;
+	description: string;
+	masteryCriteria: string;
+}
+
 export interface CurriculumTopic {
 	id: string;
 	subjectId: string;
@@ -74,6 +81,12 @@ export interface CurriculumTopic {
 	prerequisites: string[];
 	releaseStatus: TopicReleaseStatus;
 	teacherGuidance: TeacherGuidance;
+	/** Concrete mastery goals for prerequisite tree gating. */
+	goals?: CurriculumGoal[];
+	/** Number of goals required to pass this topic and unlock children. */
+	requiredGoalsToPass?: number;
+	/** Interactive visual / lab IDs linked to this topic. */
+	visualIds?: string[];
 	createdAt: string;
 	updatedAt: string;
 }
@@ -99,6 +112,7 @@ export interface StudentTopicOverride {
 	unlocked?: boolean;
 	difficultyOverride?: TopicDifficulty;
 	extraHint?: string;
+	completedGoalIds?: string[];
 }
 
 export interface SchoolStudent {
@@ -379,6 +393,26 @@ export function createEmptySchoolState(now: Date = new Date()): SchoolState {
 	};
 }
 
+function sanitizeCurriculumGoals(raw: unknown): CurriculumGoal[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Set<string>();
+	const goals: CurriculumGoal[] = [];
+	for (const item of raw) {
+		if (!isRecord(item)) continue;
+		const id = typeof item.id === "string" ? item.id.trim() : "";
+		const title = typeof item.title === "string" ? item.title.trim() : "";
+		if (!id || !title || seen.has(id)) continue;
+		seen.add(id);
+		goals.push({
+			id,
+			title,
+			description: typeof item.description === "string" ? item.description.trim() : "",
+			masteryCriteria: typeof item.masteryCriteria === "string" ? item.masteryCriteria.trim() : "",
+		});
+	}
+	return goals.length > 0 ? goals : undefined;
+}
+
 function sanitizeTeacherGuidance(raw: unknown): TeacherGuidance {
 	const r = isRecord(raw) ? raw : {};
 	return {
@@ -444,6 +478,10 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 							if (typeof ov.extraHint === "string" && ov.extraHint.trim()) {
 								clean.extraHint = ov.extraHint.trim();
 							}
+							const completedGoalIds = Array.from(new Set(stringList(ov.completedGoalIds)));
+							if (completedGoalIds.length > 0) {
+								clean.completedGoalIds = completedGoalIds;
+							}
 							topicOverrides[topicId] = clean;
 						}
 					}
@@ -484,26 +522,38 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 		? raw.topics
 				.filter(isRecord)
 				.filter((t) => typeof t.id === "string" && t.id && typeof t.title === "string" && t.title)
-				.map((t, index) => ({
-					id: t.id as string,
-					subjectId: typeof t.subjectId === "string" ? t.subjectId : subjects[0]?.id ?? "",
-					classId: typeof t.classId === "string" ? t.classId : classes[0]?.id ?? "",
-					order: clampInt(t.order, index + 1, 0, 1000),
-					title: (t.title as string).trim(),
-					category: typeof t.category === "string" ? t.category.trim() : "",
-					description: typeof t.description === "string" ? t.description.trim() : "",
-					estimatedMinutes: clampInt(t.estimatedMinutes, 30, 5, 300),
-					difficulty: VALID_DIFFICULTIES.has(t.difficulty as TopicDifficulty)
-						? (t.difficulty as TopicDifficulty)
-						: "mittel",
-					prerequisites: stringList(t.prerequisites),
-					releaseStatus: VALID_RELEASES.has(t.releaseStatus as TopicReleaseStatus)
-						? (t.releaseStatus as TopicReleaseStatus)
-						: "available",
-					teacherGuidance: sanitizeTeacherGuidance(t.teacherGuidance),
-					createdAt: typeof t.createdAt === "string" ? t.createdAt : nowIso,
-					updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : nowIso,
-				}))
+				.map((t, index) => {
+					const goals = sanitizeCurriculumGoals(t.goals);
+					const visualIds = Array.from(new Set(stringList(t.visualIds)));
+					const maxGoals = goals ? goals.length : 50;
+					const requiredGoalsToPass =
+						typeof t.requiredGoalsToPass === "number" && Number.isFinite(t.requiredGoalsToPass)
+							? clampInt(t.requiredGoalsToPass, 1, 1, maxGoals)
+							: undefined;
+					return {
+						id: t.id as string,
+						subjectId: typeof t.subjectId === "string" ? t.subjectId : subjects[0]?.id ?? "",
+						classId: typeof t.classId === "string" ? t.classId : classes[0]?.id ?? "",
+						order: clampInt(t.order, index + 1, 0, 1000),
+						title: (t.title as string).trim(),
+						category: typeof t.category === "string" ? t.category.trim() : "",
+						description: typeof t.description === "string" ? t.description.trim() : "",
+						estimatedMinutes: clampInt(t.estimatedMinutes, 30, 5, 300),
+						difficulty: VALID_DIFFICULTIES.has(t.difficulty as TopicDifficulty)
+							? (t.difficulty as TopicDifficulty)
+							: "mittel",
+						prerequisites: stringList(t.prerequisites),
+						releaseStatus: VALID_RELEASES.has(t.releaseStatus as TopicReleaseStatus)
+							? (t.releaseStatus as TopicReleaseStatus)
+							: "available",
+						teacherGuidance: sanitizeTeacherGuidance(t.teacherGuidance),
+						...(goals ? { goals } : {}),
+						...(requiredGoalsToPass !== undefined ? { requiredGoalsToPass } : {}),
+						...(visualIds.length > 0 ? { visualIds } : {}),
+						createdAt: typeof t.createdAt === "string" ? t.createdAt : nowIso,
+						updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : nowIso,
+					};
+				})
 		: [];
 
 	const sessionLinks: Record<string, SessionSchoolLink> = {};
@@ -957,7 +1007,7 @@ export function computeClassOverview(
 	}
 
 	const openAlerts = state.alerts
-		.filter((a) => a.status === "open" && (classStudentIds.size === 0 || classStudentIds.has(a.studentId)))
+		.filter((a) => a.status === "open" && (!classId || classStudentIds.has(a.studentId)))
 		.sort((a, b) => {
 			const sevDiff = ALERT_SEVERITY_RANK[b.severity] - ALERT_SEVERITY_RANK[a.severity];
 			if (sevDiff !== 0) return sevDiff;

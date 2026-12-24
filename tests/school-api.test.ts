@@ -47,8 +47,14 @@ describe("school REST API routes", () => {
 		assert.equal(seedRes.status, 200);
 		const seeded = await seedRes.json();
 		assert.equal(seeded.state.seededDemo, true);
-		assert.equal(seeded.state.students.length, 5);
-		assert.equal(seeded.state.topics.length, 8);
+		assert.equal(
+			seeded.state.students.filter((s: { classId: string }) => s.classId === "cls_9b").length,
+			5,
+		);
+		assert.equal(
+			seeded.state.topics.filter((t: { classId: string }) => t.classId === "cls_9b").length,
+			8,
+		);
 		assert.equal(seeded.overview.kpis.totalStudents, 5);
 		assert.equal(seeded.overview.kpis.openAlertsCount, 3);
 

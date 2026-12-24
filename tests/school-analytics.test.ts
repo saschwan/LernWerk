@@ -237,7 +237,9 @@ describe("school analytics & teacher intelligence", () => {
 	});
 
 	it("adds a new student via addStudentToClass and POST /api/school/students with validation", async () => {
-		const beforeCount = getSchoolDashboardData().state.students.length;
+		const initialDashboard = getSchoolDashboardData();
+		const beforeCount = initialDashboard.state.students.length;
+		const beforeClassCount = initialDashboard.overview.kpis.totalStudents;
 
 		// Direct server service
 		const added = addStudentToClass({
@@ -271,7 +273,7 @@ describe("school analytics & teacher intelligence", () => {
 		const postData = await postRes.json();
 		assert.equal(postData.student.name, "Nadia Al-Mansoor");
 		assert.equal(postData.student.initials, "NA");
-		assert.equal(postData.overview.kpis.totalStudents, beforeCount + 2);
+		assert.equal(postData.overview.kpis.totalStudents, beforeClassCount + 2);
 		assert.equal(
 			postData.state.students.some((s: { name: string }) => s.name === "Nadia Al-Mansoor"),
 			true,

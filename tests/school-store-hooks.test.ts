@@ -54,14 +54,14 @@ describe("school store, services, and diagnostic hooks", () => {
 	it("seeds the demo classroom with valid chats, graph ledgers, folders, and alerts", () => {
 		const seeded = seedDemoClassroom(new Date("2026-12-24T12:00:00Z"));
 		assert.equal(seeded.seededDemo, true);
-		assert.equal(seeded.students.length, 5);
-		assert.equal(seeded.topics.length, 8);
+		assert.equal(seeded.students.filter((s) => s.classId === "cls_9b").length, 5);
+		assert.equal(seeded.topics.filter((t) => t.classId === "cls_9b").length, 8);
 		assert.equal(seeded.alerts.length, 3);
 
 		// Persisted on disk and readable via schoolStore
 		const fromDisk = schoolStore.readSchoolState();
 		assert.ok(fromDisk);
-		assert.equal(fromDisk.students.length, 5);
+		assert.equal(fromDisk.students.filter((s) => s.classId === "cls_9b").length, 5);
 
 		// Demo chats readable via chatStore
 		const miaChat = stores.chatStore.getChat("chat_demo_mia_mathe");
@@ -258,7 +258,7 @@ describe("school store, services, and diagnostic hooks", () => {
 		// Reset restores fresh demo state cleanly without duplicating graph nodes
 		const reset = resetDemoClassroom(new Date("2026-12-24T12:00:00Z"));
 		assert.equal(reset.activeRole, "teacher");
-		assert.equal(reset.topics.length, 8);
+		assert.equal(reset.topics.filter((t) => t.classId === "cls_9b").length, 8);
 		assert.equal(getGraph(stores.graphStore).nodes.length, 24);
 		assert.equal(getGraph(stores.graphStore).chains.length, 18);
 	});

@@ -237,7 +237,7 @@ export function computeClassMisconceptionRadar(
 
 	for (const alert of state.alerts) {
 		if (alert.status !== "open" && alert.status !== "acknowledged") continue;
-		if (classStudentIds.size > 0 && !classStudentIds.has(alert.studentId)) continue;
+		if (overview.classId && !classStudentIds.has(alert.studentId)) continue;
 
 		const stuckTitle = alert.stuckNodeTitle?.trim() || "";
 		const primarySignal: StruggleSignalKind = alert.signals[0] ?? "repeated_errors";
