@@ -114,6 +114,9 @@ import { readPluginProblemSubmission, pluginProblemById } from "@/src/core";
 import { ThinkingCard, ProblemCard, type PracticeThinkingData } from "@/components/practice-cards";
 import { GraphContextCard, type GraphContextData } from "@/components/graph-context-card";
 import { TopBar } from "@/components/top-bar";
+import { useI18n } from "@/components/i18n";
+import { useSchool } from "@/components/school-context";
+import { StudentLessonBar } from "@/components/student/student-lesson-bar";
 import { PluginSessionTopBarActions } from "@/components/plugin-chrome";
 import { usePluginShortcutPage } from "@/components/plugin-shortcuts";
 import { createPluginSessionActionContext, type PluginPageActionContext, type PluginSessionViewInput } from "@/src/core";
@@ -254,7 +257,13 @@ const useIsoLayoutEffect = typeof window === "undefined" ? useEffect : useLayout
 /** One immediate optimistic placeholder; only its wording changes during
  * host-managed submission evaluation. The spinner keeps its identity. */
 export function PendingTurnIndicator({ evaluating }: { evaluating: boolean }) {
-	return <TranscriptWorkingNote label={evaluating ? "Evaluating" : "Thinking"} />;
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
+	return (
+		<TranscriptWorkingNote
+			label={evaluating ? (isDe ? "Wird ausgewertet" : "Evaluating") : (isDe ? "Denkt nach" : "Thinking")}
+		/>
+	);
 }
 
 /** The Server Component handoff. Decode once per seed, before mounting the session. */
@@ -309,6 +318,8 @@ export function Chat({
 	 *  only decides whether the pill rides the composer. */
 	initialConfigured?: boolean;
 }) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	// Reattach plumbing (background-turn runner wave): the hook holds the
 	// settled terminal's callback — a stable ref assigned below, once
 	// syncFromServer exists (refs, not closures: no stale capture).
@@ -1199,9 +1210,12 @@ export function Chat({
 	const dockActionPrefix = useId();
 	const renderSideAction = (sourceMessageId: string, id?: string) => {
 		const hasHistory = sideThread.threads.some((thread) => thread.anchor.messageId === sourceMessageId && thread.messages.length > 0);
+		const sideLabel = isDe
+			? (hasHistory ? "Rückfrage öffnen" : "Rückfrage stellen")
+			: (hasHistory ? "Open side conversation" : "Ask a side question");
 		return <Button id={id} type="button" variant="ghost" size="icon-xs" data-testid="side-conversation-button" data-side-segment-id={sourceMessageId}
-			data-has-history={hasHistory} aria-label={hasHistory ? "Open side conversation" : "Ask a side question"}
-			title={hasHistory ? "Open side conversation" : "Ask a side question"}
+			data-has-history={hasHistory} aria-label={sideLabel}
+			title={sideLabel}
 			className={hasHistory ? "border border-border/60 text-muted-foreground focus-visible:text-foreground" : TRANSCRIPT_QUIET_ACTION_INK}
 			onClick={(event) => openSideThread({ sourceMessageId, anchor: { kind: "element", element: transcriptActionAnchor(event.currentTarget) } })}>
 			<MessageCircleQuestionIcon aria-hidden className="size-3.5" fill="currentColor" fillOpacity={hasHistory ? 0.12 : 0} />
@@ -1455,6 +1469,8 @@ export function Chat({
 	// server-side), and kept fresh by syncFromServer whenever it already
 	// fetches the record. No turns yet → the bar renders "—" everywhere.
 	const [turns, setTurns] = useState<TurnUsage[]>([]);
+	const { role: schoolRole } = useSchool();
+	const isStudentMode = schoolRole === "student";
 	const [pricing, setPricing] = useState<SessionPricing | undefined>();
 	// The per-chat model control state (model-picker writes via PUT; the
 	// record is the source of truth, lifted here so the stats bar re-renders).
@@ -2105,7 +2121,7 @@ export function Chat({
 		const learnerImages = m.parts.filter(part => part.type === "image");
 		const learner = single("learner", <div data-testid="user-message" data-learner-passage="" data-transcript-row="" data-older-transcript-row={older}
 			className={cn(transcriptLearnerSurfaceClass, "w-full py-1 pl-[14px] pr-4 font-ui text-xs")}>
-			<div className="font-medium uppercase tracking-wide text-muted-foreground">You</div>
+			<div className="font-medium uppercase tracking-wide text-muted-foreground">{isDe ? "Du" : "You"}</div>
 			<div className="lh-prose whitespace-pre-wrap text-foreground" data-transcript-entry-text="">
 				<PathText text={learnerText} />
 			</div>
@@ -2117,7 +2133,7 @@ export function Chat({
 
 	const transcriptTail: TranscriptEntry[] = [];
 	if (messages.length === 0 && !busy) transcriptTail.push({ key: "empty", kind: "block", node: <ConversationEmptyState
-		title="New session" description="The teacher will open by probing what you already know." /> });
+		title={isDe ? "Neue Lernsitzung" : "New session"} description={isDe ? "Die KI-Lehrkraft startet damit, dein Vorwissen kurz einzuschätzen." : "The teacher will open by probing what you already know."} /> });
 	// These cues use the spacing of reasoning but may disappear without
 	// leaving a row, so neither can commit a rule.
 	if (compacting) transcriptTail.push({ key: "compacting", kind: "work", provisional: true, node: <TranscriptWorkingNote label="Compacting context" /> });
@@ -2203,8 +2219,8 @@ export function Chat({
 								onBlur={() => void commitRename(titleDraft)}
 								spellCheck={false}
 								data-plugin-chrome-title
-								aria-label="Session title"
-								title="Rename this session"
+								aria-label={isDe ? "Sitzungstitel" : "Session title"}
+								title={isDe ? "Sitzung umbenennen" : "Rename this session"}
 								className="lh-no-drag min-w-[8ch] max-w-[70%] shrink-0 bg-transparent font-title text-3xl tracking-tight caret-current outline-none [field-sizing:content]"
 							/>
 							{/* flex-1 spacer during rename too, so the chips stay at
@@ -2216,7 +2232,7 @@ export function Chat({
 					<>
 						<Hint
 							// F2 renames (registry) — surfaced on the hover.
-							label="Rename session"
+							label={isDe ? "Sitzung umbenennen" : "Rename session"}
 							action="rename-session"
 							side="bottom"
 						>
@@ -2240,7 +2256,14 @@ export function Chat({
 					{/* The plan chip gives access to the full-DAG popup at every width;
 					    the marginalia is the wide-screen glance view. */}
 					{planTree && (
-						<Hint label={planOpen ? "Close the plan" : "Open the full plan"} side="bottom">
+						<Hint
+							label={
+								planOpen
+									? (isDe ? "Lernplan schließen" : "Close the plan")
+									: (isDe ? "Vollständigen Lernplan öffnen" : "Open the full plan")
+							}
+							side="bottom"
+						>
 							<button
 								type="button"
 								data-testid="plan-chip"
@@ -2257,18 +2280,18 @@ export function Chat({
 								)}
 							>
 								<WaypointsIcon className="size-3.5 text-primary" aria-hidden />
-								Plan
+								{isDe ? "Lernplan" : "Plan"}
 							</button>
 						</Hint>
 					)}
 					{kind !== "practice" && (
-						<Hint label="Open session structure" side="bottom">
-							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label="Session structure" aria-expanded={structurePanel.shown}
+						<Hint label={isDe ? "Sitzungsstruktur öffnen" : "Open session structure"} side="bottom">
+							<button ref={structureButtonRef} type="button" data-testid="session-structure-chip" aria-label={isDe ? "Sitzungsstruktur" : "Session structure"} aria-expanded={structurePanel.shown}
 								disabled={!surfaceTarget} onClick={event => structurePanel.open(event.currentTarget)}
 								className={cn("lh-no-drag flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium uppercase tracking-wide transition-colors disabled:cursor-default",
 									structurePanel.shown ? "border-border bg-accent text-foreground" : "border-border/80 text-muted-foreground hover:border-border hover:text-foreground")}>
 								<ListTreeIcon className="size-3.5 text-primary" aria-hidden />
-								Structure
+								{isDe ? "Struktur" : "Structure"}
 							</button>
 						</Hint>
 					)}
@@ -2276,7 +2299,7 @@ export function Chat({
 					    with uncovered vs the chunk threshold, pulses while a run is in
 					    flight, vanishes when the graph is off. Click → the exact
 					    numbers. Practice never extracts, so it has no coverage ring. */}
-					{kind !== "practice" && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
+					{kind !== "practice" && !isStudentMode && <CoverageRing chatId={chatId} refreshKey={coverageTick} />}
 					{kind === "practice" && (
 						<span
 							data-testid="phase-chip"
@@ -2285,11 +2308,12 @@ export function Chat({
 							className="pointer-events-none flex shrink-0 select-none items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground"
 						>
 							<DumbbellIcon className="size-3" />
-							Practice
+							{isDe ? "Übung" : "Practice"}
 						</span>
 					)}
 					<PluginSessionTopBarActions readContext={actionContext} captureContext={captureActionContext} refreshRef={refreshPluginActions} />
 				</TopBar>
+				<StudentLessonBar chatId={chatId} />
 
 				<SessionFind scopeRef={sessionFindScopeRef} scrollContextRef={scrollContextRef} />
 				<div ref={sessionFindScopeRef} data-page-main-body="" className="lh-chat-session-layout relative flex min-h-0 flex-1">
@@ -2370,8 +2394,20 @@ export function Chat({
 					dictationSlot={<DictationBar dictation={dictation} disabled={pluginOwnsDock && !pluginMicAvailable} />}
 					dictationCancel={dictation.cancel}
 					queuedSteers={visibleQueuedSteers(steerQueue, nativeMessages)}
+					hideStatsBar={isStudentMode}
 					setupCta={
-						zeroKeys ? (
+						isStudentMode ? (
+							(zeroKeys || !configured) ? (
+								<div className="pointer-events-auto mb-2 flex justify-center">
+									<div
+										data-testid="student-school-managed-notice"
+										className="rounded-lg border border-border bg-card/90 px-3 py-1.5 text-xs text-muted-foreground"
+									>
+										Die KI-Lehrkraft wird von deiner Schule bereitgestellt — bei Fragen bitte an deine Lehrkraft wenden.
+									</div>
+								</div>
+							) : null
+						) : zeroKeys ? (
 							<ZeroKeysPill onOpen={() => setSetupOpen(true)} />
 						) : (
 							!configured && (
@@ -2382,7 +2418,7 @@ export function Chat({
 										onClick={() => setSetupOpen(true)}
 										className="rounded-sm border border-border bg-card px-3 py-1.5 font-ui text-xs text-foreground transition-colors hover:border-muted-foreground/50 hover:bg-accent cursor-pointer"
 									>
-										Set up your models
+										Modelle einrichten
 									</button>
 								</div>
 							)
@@ -2411,7 +2447,11 @@ export function Chat({
 							// applies.
 							nextProblem={nextReady}
 							onNext={sendNext}
-							placeholder={nextReady ? "Ask anything, or press Enter for the next one." : undefined}
+							placeholder={
+								nextReady
+									? (isDe ? "Stell eine Frage oder drücke Enter für die nächste Aufgabe." : "Ask anything, or press Enter for the next one.")
+									: (isDe ? "Frage stellen, antworten oder weiterlernen…" : undefined)
+							}
 						/>
 					}
 					onSubmitAnswer={(output) => {
@@ -2702,6 +2742,7 @@ export function DockOverlay({
 	dictationCancel,
 	setupCta,
 	queuedSteers,
+	hideStatsBar = false,
 }: {
 	viewReader?: SessionInputViewReader;
 	viewTargets?: SessionViewTargets;
@@ -2765,6 +2806,8 @@ export function DockOverlay({
 	 *  shrinking exit from a docked question/problem, the current viewport's
 	 *  lower edge in transcript coordinates. */
 	onReserve: (height: number, exitFloor?: number) => void;
+	/** Hide model/cost stats bar in zero-setup student mode. */
+	hideStatsBar?: boolean;
 	/** The plan marginalia's content (the bare diagram) — rendered only
 	 *  while a question owns the band. Null until a plan exists. */
 	plan?: React.ReactNode;
@@ -2783,6 +2826,8 @@ export function DockOverlay({
 	 *  home and /chat/new carry, above the composer while slots are unset. */
 	setupCta?: React.ReactNode;
 }) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	const controller = useOptionalInteractionLayers();
 	const { isAtBottom, scrollToBottom, scrollRef } = useStickToBottomContext();
 	// Render-fresh bottom state (flicker round): the arrival block below reads
@@ -3345,16 +3390,20 @@ export function DockOverlay({
 					{/* The stats row: beneath the composer/question shell, not
 					    flush to the screen bottom — static height, outside the
 					    morphing shell so it never joins a height animation. */}
-					<StatsBar
-						portalHostRef={statsPortalHostRef}
-						turns={turns}
-						contextTokens={contextTokens}
-						cliContextWindow={cliContextWindow}
-						pricing={pricing}
-						dictationSlot={dictationSlot}
-						chatId={chatId}
-						onModelChange={onModelChange}
-					/>
+					{hideStatsBar ? (
+						<div className="pointer-events-auto mt-1.5 flex min-h-6 items-center justify-center">{dictationSlot}</div>
+					) : (
+						<StatsBar
+							portalHostRef={statsPortalHostRef}
+							turns={turns}
+							contextTokens={contextTokens}
+							cliContextWindow={cliContextWindow}
+							pricing={pricing}
+							dictationSlot={dictationSlot}
+							chatId={chatId}
+							onModelChange={onModelChange}
+						/>
+					)}
 					{/* The scroll-down disc (moved here from the Conversation,
 					    owner refinement round 2026-09-24): anchored to the BLOCK's
 					    top edge — above the composer shell AND the stats row, in
@@ -3380,7 +3429,7 @@ export function DockOverlay({
 				    back in. Stop its left edge at right-4 when the flank runs
 				    out, so the button and its hidden SVG probe stay in the log. */}
 				{(pending || pluginQuestion) && plan && (
-					<Hint label="Open the full plan" side="bottom">
+					<Hint label={isDe ? "Vollständigen Lernplan öffnen" : "Open the full plan"} side="bottom">
 <button
 						type="button"
 						data-testid="plan-marginalia"

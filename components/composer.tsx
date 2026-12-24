@@ -5,6 +5,7 @@ import { ArrowRightIcon, CornerDownLeftIcon, SquareIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PathInput } from "@/components/path-input";
 import { AttachFilesButton } from "@/components/attach-files-button";
+import { useI18n } from "@/components/i18n";
 import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { LearnerImageStrip, useLearnerImageClipboard, type LearnerImageClipboard } from "./learner-image-clipboard";
@@ -119,11 +120,11 @@ export function Composer({
 	canSend: canSendWithoutImages,
 	sendAllowed = true,
 	starting = false,
-	sendLabel = "Send",
+	sendLabel,
 	autoFocus,
 	inputRef,
 	onEscape,
-	placeholder = "Ask, answer, or steer the lesson…",
+	placeholder,
 	nextProblem = false,
 	onNext,
 	defaultDropTarget = true,
@@ -165,6 +166,13 @@ export function Composer({
 	 * morphing dock; the plugin-only composer explicitly opts out. */
 	clipboard?: LearnerImageClipboard | false;
 }) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
+	const resolvedSendLabel = sendLabel ?? (isDe ? "Senden" : "Send");
+	const resolvedStopLabel = isDe ? "Stopp" : "Stop";
+	const resolvedPlaceholder =
+		placeholder ?? (isDe ? "Frage stellen, antworten oder weiterlernen…" : "Ask, answer, or steer the lesson…");
+	const resolvedNextLabel = isDe ? "Nächste Aufgabe" : "Next problem";
 	const controller = useOptionalInteractionLayers();
 	const local = useLearnerImageClipboard(clipboard === undefined && !starting);
 	const images = clipboard === false ? undefined : clipboard ?? local;
@@ -219,7 +227,7 @@ export function Composer({
 						act();
 					}
 				}}
-				placeholder={placeholder}
+				placeholder={resolvedPlaceholder}
 				autoFocus={autoFocus}
 				className="field-sizing-content lh-input max-h-48 min-h-10 flex-1 resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 			/>
@@ -242,16 +250,16 @@ export function Composer({
 					<button
 						type="submit"
 						data-testid="next-problem-button"
-						aria-label="Next problem"
+						aria-label={resolvedNextLabel}
 						className="flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-success px-4 font-ui text-xs font-medium uppercase tracking-wide text-background transition-colors hover:bg-success/85"
 					>
-						Next problem
+						{resolvedNextLabel}
 						<ArrowRightIcon className="size-4" />
 					</button>
 				) : (
 					<button
 						type="submit"
-						aria-label={busy && !canSend ? "Stop" : sendLabel}
+						aria-label={busy && !canSend ? resolvedStopLabel : resolvedSendLabel}
 						disabled={starting || (!busy && !canSend)}
 						className={cn(
 							"flex size-10 shrink-0 items-center justify-center rounded-[10px] transition-colors",

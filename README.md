@@ -6,7 +6,31 @@
   </picture>
 </p>
 
-<p align="center"><strong>An agent harness for learning.</strong></p>
+<p align="center"><strong>LernWerk (School Harness) — Adaptive KI-Lernplattform für Schulen (Fork von LearnHarness).</strong></p>
+
+## LernWerk für Schulen (Was neu ist)
+
+Dieser Fork erweitert [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness) zu einer vollständigen deutschen Schul- und Unterrichtsplattform:
+
+1. **Vollständig auf Deutsch (`DE | EN` umschaltbar):** Gesamte Oberfläche, Zeitangaben, Rückmeldungen, Wissensgraph und deutsche Lernbegleiter-Prompts mit altersgerechter „du“-Ansprache. 100 % ohne Google-Fonts-CDN (offline & DSGVO-freundlich).
+2. **Hintergrund-Steuerung durch Lehrkräfte (`/lehrer` → Lernpläne & Themen):** Lehrkräfte pflegen Fächer, Lernpläne, Lernziele, Kernbegriffe, typische Fehlvorstellungen, didaktische Leitlinien, sokratische Strenge (`sanft` / `ausgewogen` / `fordernd`) und direkte Tutor-Impulse im Hintergrund — unsichtbar für Schüler:innen, aber wirksam für jede KI-Lektion.
+3. **Live-Fortschrittsmonitoring & Klassen-Analytik (`/lehrer`):** KPI-Übersicht, nach Fach filterbare Klassen-Fortschrittsmatrix (Heatmap), Schüler-Detailansicht mit Differenzierung, Fehlvorstellungs-Radar, Klassenbericht-Export als Markdown (`.md`) und Schülerverwaltung.
+4. **Frühwarnsystem & Diagnose-Hook bei Schwierigkeiten oder langsamem Fortschritt:** Automatischer Post-Turn-Hook erkennt wiederholte Fehler, niedrige Sicherheit, Knoten-Stagnation, langsamen Fortschritt, Rückfrage-Häufungen und übersprungene Fragen — plus sofortige Schüler-Hilfeanfragen (`SOFORTIGE HILFEANFRAGE` an Position 1) mit Ursachenanalyse und 1-Klick-Tutor-Impuls sowie optionalem Webhook.
+5. **Schüler-Modus ohne Einrichtung (`/lernen`):** Ruhiger, ablenkungsfreier Lernplan ohne API-Key-, Modell- oder Prompt-Konfiguration. Enthält Stärken & Meilensteine, Kernbegriffe-Vorschau, Fokus-Timer, Lernziele-Popover und direkten „Lehrkraft um Hilfe bitten“-Knopf.
+6. **Verbesserter Wissensgraph mit Kategorien-Navigation (`/wissensgraph`):** Fach-Filterleiste mit sanfter Kamera-Fahrt (`focusNodes`), aufklappbarer Kategorien-Atlas (`Fach → Thema → Konzept`), Fokus-Dimming, Lernstatus-Farben, `Esc`-Reset und Deep-Links (`/wissensgraph?fach=subj_mathe`).
+
+Beim ersten Start wird automatisch eine realistische Demo-Klasse (**Klasse 9b — Humboldt-Gymnasium** mit 5 Schüler:innen, 4 Fächern, 8 Themen, Demo-Sitzungen, Frühwarnungen und 24 Wissensgraph-Knoten) angelegt.
+
+```bash
+npm ci
+npm run plugins:setup
+npm run build   # oder npx next build --webpack (funktioniert auch offline & unter Node 20)
+npm start       # http://localhost:3000
+```
+
+---
+
+<p align="center"><strong>Upstream LearnHarness: An agent harness for learning.</strong></p>
 
 <p align="center">
   <a href="https://learnharness.ai">Download</a> ·

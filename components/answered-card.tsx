@@ -7,12 +7,26 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { SubmittedImages } from "./submitted-images";
 import { LearnerAnswer, ThinkingBlock } from "@/components/thinking-block";
 import { DismissedNativeQuestionCard } from "@/components/dismissed-question-card";
+import { TranscriptChevron, TranscriptSummary, transcriptDisclosureTriggerClass } from "@/components/transcript-entry";
 import { QUESTION_NEUTRAL_STATUS_COLOR, QUESTION_TRANSCRIPT_CARD, QuestionDisclosure, QuestionTranscriptPrompt } from "@/components/question-transcript-presentation";
+import { useDisclosure } from "@/components/disclosure-store";
+import { blurAfterPointerClick } from "@/components/focus-hygiene";
+import { cn } from "@/lib/utils";
 import { PathText } from "@/components/file-path-chip";
 import { ToolContentResponse } from "@/components/ai-elements/message";
 import type { QuestionAnswerData } from "@/src/core";
-import { answeredOptionLetters, answerForPresentation, parseAskInput, parseQuizInput } from "@/src/core";
+import {
+	answeredOptionLetters,
+	answerForPresentation,
+	displayedOptionLetter,
+	normalizeOptions,
+	parseAskInput,
+	parseExplainInput,
+	parseQuizInput,
+	questionDisplayOptions,
+} from "@/src/core";
 import { useAppearance } from "@/components/settings/appearance";
+import { useI18n } from "@/components/i18n";
 import { questionCardLabel, questionCardStandIn } from "@/components/question-dock";
 import {
 	ANSWER_COLUMN_INSET_CSS,
@@ -33,8 +47,95 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 type AnsweredCardProps = { answer: QuestionAnswerData; input?: unknown; toolCallId?: string; toolName?: string };
 
+function GermanQuestionDisclosure({ kind, text }: { kind: "why" | "answer"; text: string }) {
+	const [open, setOpen] = useDisclosure("why");
+	const label = kind === "why" ? "Begründung" : "Antwort";
+	return (
+		<div className="mt-2" data-testid={kind === "why" ? "tucked-explanation" : "tucked-answer"}>
+			<button
+				type="button"
+				aria-expanded={open}
+				onClick={event => {
+					setOpen(v => !v);
+					blurAfterPointerClick(event);
+				}}
+				className={cn(transcriptDisclosureTriggerClass, "w-fit font-medium")}
+			>
+				{open ? `${label} ausblenden` : label}
+				<TranscriptChevron />
+			</button>
+			{open && (
+				<div className="mt-1.5 rounded-lg bg-muted py-2 text-sm text-foreground/50">
+					<span className="font-medium text-muted-foreground">{`${label}: `}</span>
+					<ToolContentResponse className="inline [&>p:first-child]:inline [&>p:first-child]:m-0">{text}</ToolContentResponse>
+				</div>
+			)}
+		</div>
+	);
+}
+
+function DismissedQuestionCardDe({ answer, input, toolCallId, toolName }: AnsweredCardProps) {
+	const quiz = answer.kind === "quiz" ? parseQuizInput(input) : undefined;
+	const ask = answer.kind === "ask" ? parseAskInput(input) : undefined;
+	const explain = answer.kind === "explain" ? parseExplainInput(input) : undefined;
+	const source = quiz ?? ask ?? explain;
+	const rawOptions = (quiz ?? ask)?.options;
+	const displayed = toolCallId
+		? questionDisplayOptions(rawOptions, answer.kind, (quiz ?? ask)?.multiSelect === true, toolCallId)
+		: { options: normalizeOptions(rawOptions), optionOrder: undefined };
+	const options = displayed.options.length > 0
+		? displayed.options.map(({ label, description }, i) => ({
+				label,
+				description,
+				letter: displayedOptionLetter(displayed.optionOrder, i + 1),
+			}))
+		: answer.options?.map(({ label, index }) => ({
+				label,
+				description: undefined,
+				letter: displayedOptionLetter(answer.optionOrder, index),
+			}));
+	const label = questionCardLabel(answer.tool ?? toolName, answer.kind, answer.questionType ?? quiz?.type ?? explain?.type, true);
+	const question = source?.question ?? answer.questionText;
+	const explanation = quiz?.explanation ?? answer.explanation;
+	return (
+		<details data-testid="dismissed-question-card" className={QUESTION_TRANSCRIPT_CARD}>
+			<TranscriptSummary className="group/dismissed px-4 py-3">
+				<span className="font-medium uppercase tracking-wide">{label}</span>
+				<StatusBadge text="Übersprungen" color={QUESTION_NEUTRAL_STATUS_COLOR} />
+				<TranscriptChevron className="ml-auto motion-safe:transition-[color,rotate] group-hover/dismissed:text-foreground group-focus-visible/dismissed:text-foreground" />
+			</TranscriptSummary>
+			<div className="px-4 pb-4 [&>*:last-child]:mb-0">
+				<QuestionTranscriptPrompt
+					question={typeof question === "string" && question.trim() ? question : "Fragetext nicht verfügbar."}
+					details={source?.details}
+				/>
+				{!!options?.length && (
+					<div className={ANSWERED_OPTION_LIST}>
+						{options.map(({ label: optLabel, description, letter }, i) => (
+							<AnsweredOptionRow key={i} selected={false} letter={letter}>
+								<ToolContentResponse>{optLabel}</ToolContentResponse>
+								{description && (
+									<ToolContentResponse className="lh-prose block text-xs text-muted-foreground">
+										{description}
+									</ToolContentResponse>
+								)}
+							</AnsweredOptionRow>
+						))}
+					</div>
+				)}
+				{explanation && <GermanQuestionDisclosure kind="why" text={explanation} />}
+			</div>
+		</details>
+	);
+}
+
 export function AnsweredCard(props: AnsweredCardProps) {
-	return props.answer.dismissed ? <DismissedNativeQuestionCard {...props} /> : <AnsweredQuestion {...props} />;
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
+	if (props.answer.dismissed) {
+		return isDe ? <DismissedQuestionCardDe {...props} /> : <DismissedNativeQuestionCard {...props} />;
+	}
+	return <AnsweredQuestion {...props} />;
 }
 
 /**
@@ -48,6 +149,8 @@ export function AnsweredCard(props: AnsweredCardProps) {
  * committed answer (including its reasoning) behind Answer, with no verdict.
  */
 function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCardProps) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	const answer = answerForPresentation(savedAnswer, input);
 	const optionLetters = answeredOptionLetters(savedAnswer, input);
 
@@ -98,7 +201,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 		? { available: cardInner, base: geometry.base, floor: geometry.floor, key: fontKey }
 		: null;
 	const multiSelect = (answer.kind === "quiz" ? parseQuizInput(input)?.multiSelect : parseAskInput(input)?.multiSelect) ?? false;
-	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType);
+	const label = questionCardLabel(answer.tool, answer.kind, answer.questionType, isDe);
 	const layout = useQuestionLayout({
 		cacheId: `answered|${toolCallId ?? ""}`,
 		request,
@@ -120,6 +223,7 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				context: detailsRef.current,
 				options: labels,
 				optionLetters: answer.options?.map(({ index }) => optionLetters.get(index)),
+				isDe,
 			});
 			return { root: live.root, ...standIn, media: { question: live.question, options: live.options } };
 		},
@@ -166,11 +270,11 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				{label}
 				{isQuiz &&
 					(answer.dontKnow ? (
-						<StatusBadge text="Didn't know" color={QUESTION_NEUTRAL_STATUS_COLOR} />
+						<StatusBadge text={isDe ? "Weiß nicht" : "Didn't know"} color={QUESTION_NEUTRAL_STATUS_COLOR} />
 					) : answer.correct ? (
-						<StatusBadge text="correct" color="var(--lh-success)" />
+						<StatusBadge text={isDe ? "Richtig" : "correct"} color="var(--lh-success)" />
 					) : (
-						<StatusBadge text="incorrect" color="var(--lh-error)" />
+						<StatusBadge text={isDe ? "Noch nicht richtig" : "incorrect"} color="var(--lh-error)" />
 					))}
 			</div>
 			<QuestionTranscriptPrompt question={answer.questionText} details={parsedDetails} questionRef={questionTextRef} detailsRef={detailsRef} />
@@ -224,10 +328,21 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 			    ask never had one, and records from before the feature carry no
 			    field — nothing to show, nothing rendered. */}
 			{isQuiz && answer.confidence != null && (
-				<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
+				isDe ? (
+					<div className="mt-3 flex items-center gap-3" data-testid="answered-confidence">
+						<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+							Sicherheit
+						</span>
+						<ConfidenceReadout value={answer.confidence} className="min-w-0 flex-1" />
+					</div>
+				) : (
+					<ConfidenceReadout value={answer.confidence} className="mt-3" data-testid="answered-confidence" />
+				)
 			)}
 			{answer.dontKnow && isQuiz && (
-				<div className="mt-2 text-sm text-muted-foreground">Answered “I don't know”.</div>
+				<div className="mt-2 text-sm text-muted-foreground">
+					{isDe ? "Antwort: „Weiß ich nicht“." : "Answered “I don't know”."}
+				</div>
 			)}
 			</div>
 			</div>
@@ -239,16 +354,19 @@ function AnsweredQuestion({ answer: savedAnswer, input, toolCallId }: AnsweredCa
 				    the accent lift read too light); rail only, heights identical. */
 				<ThinkingBlock
 					testId="your-thinking"
-					label="YOUR THINKING"
+					label={isDe ? "DEINE ÜBERLEGUNG" : "YOUR THINKING"}
 					text={answer.thinking ?? answer.note ?? ""}
 					images={answer.images?.thinking}
 					inCard
 				/>
 			)}
 
-			{isQuiz && answer.explanation && <QuestionDisclosure label="Why" text={answer.explanation} />}
-			{isExplain && typeof answer.committed === "string" && answer.committed.trim()
-				&& <QuestionDisclosure label="Answer" text={answer.committed} />}
+			{isQuiz && answer.explanation && (
+				isDe ? <GermanQuestionDisclosure kind="why" text={answer.explanation} /> : <QuestionDisclosure label="Why" text={answer.explanation} />
+			)}
+			{isExplain && typeof answer.committed === "string" && answer.committed.trim() && (
+				isDe ? <GermanQuestionDisclosure kind="answer" text={answer.committed} /> : <QuestionDisclosure label="Answer" text={answer.committed} />
+			)}
 		</div>
 	);
 }

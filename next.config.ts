@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import type { NextConfig } from "next";
 import { MAX_IMPORT_BODY_BYTES } from "./lib/notes-import-limits.ts";
 
@@ -129,6 +130,15 @@ const nextConfig: NextConfig = {
 		"@silvia-odwyer/photon-node", // CJS loads its adjacent WASM from disk
 		"@resvg/resvg-js", // native binding — same
 	],
+	turbopack: {},
+	webpack(config, { isServer, webpack }) {
+		if (!isServer) {
+			config.plugins.push(
+				new webpack.NormalModuleReplacementPlugin(/^node:crypto$/, path.resolve("lib/empty-node-crypto.ts")),
+			);
+		}
+		return config;
+	},
 };
 
 export default nextConfig;

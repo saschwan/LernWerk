@@ -134,7 +134,12 @@ export function createPluginApiReference({ sdk }) {
 			ts.forEachChild(entry.node, references);
 			if (related.size) text.push("**Related types:** " + [...related].sort((a, b) => a.name.localeCompare(b.name, "en")).map(target => `[${target.name}](${link(target)})`).join(", ") + ".", "");
 			if (!entry.members.length) continue;
-			const grouped = Map.groupBy(entry.members, member => member.key);
+			const grouped = new Map();
+			for (const member of entry.members) {
+				const list = grouped.get(member.key);
+				if (list) list.push(member);
+				else grouped.set(member.key, [member]);
+			}
 			text.push("**Member index** (including nested object members; inherited members are defined in the linked base types):", "");
 			for (const [key, variants] of grouped) text.push(`- [${key}](#${slug(entry.name + " " + key)})${variants.length > 1 ? ` — ${variants.length} signatures/variants` : ""}`);
 			text.push("");

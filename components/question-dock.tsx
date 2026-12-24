@@ -60,6 +60,7 @@ import {
 } from "@/components/question-layout";
 import { useQuestionLayout, type QuestionLayoutRequest } from "@/components/use-question-layout";
 import { captureReadingPosition, holdAcrossSwitch, restoreReadingPosition, revealFocused, trackReadingPosition, visibleFocused } from "@/components/dock-switch";
+import { useI18n } from "@/components/i18n";
 
 export type { QuestionLayoutRequest } from "@/components/use-question-layout";
 
@@ -73,9 +74,29 @@ const QC_QUESTION = "mb-3 font-medium";
 const QC_CONTEXT = "mb-3 text-sm text-muted-foreground";
 const QC_OTHER_INPUT = "lh-input w-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground";
 const OTHER_PLACEHOLDER = "Type your own answer…";
+const OTHER_PLACEHOLDER_DE = "Eigene Antwort eingeben…";
+
+function germanConfidenceScaleLabel(value: number): string {
+	if (value <= 30) return "Geraten";
+	if (value <= 50) return "Unsicher";
+	if (value <= 90) return "Sicher";
+	return "Sehr sicher";
+}
 
 /** The question card's label: the tool's own name for probe-phase calls. */
-export function questionCardLabel(tool: string | undefined, kind: string, questionType: string | undefined): string {
+export function questionCardLabel(
+	tool: string | undefined,
+	kind: string,
+	questionType: string | undefined,
+	isDe = false,
+): string {
+	if (isDe) {
+		if (tool === "probe") return "Vorwissen";
+		if (tool === "recall") return "Abruf";
+		if (kind === "quiz") return questionType === "predict" ? "Vorhersage" : "Prüffrage";
+		if (kind === "explain") return "Erklären";
+		return "Frage";
+	}
 	if (tool === "probe") return "Probe";
 	if (tool === "recall") return "Recall";
 	if (kind === "quiz") return questionType === "predict" ? "Prediction" : "Check";
@@ -95,6 +116,7 @@ export interface QuestionCardContent {
 	context: HTMLElement | null;
 	options: HTMLElement[];
 	optionLetters?: readonly (string | undefined)[];
+	isDe?: boolean;
 }
 
 /**
@@ -112,7 +134,7 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 	};
 	const contents = (live: HTMLElement) => [...live.childNodes].map((n) => (n instanceof HTMLElement ? cloneWithImageSizes(n) : n.cloneNode(true)));
 	const question = el("div", "",
-		el("div", QC_LABEL, c.label + (c.multiSelect ? " · select all that apply" : "")),
+		el("div", QC_LABEL, c.label + (c.multiSelect ? (c.isDe ? " · alle Zutreffenden wählen" : " · select all that apply") : "")),
 		el("div", QC_QUESTION, ...contents(c.question)),
 	);
 	if (c.context) question.append(el("div", QC_CONTEXT, ...contents(c.context)));
@@ -124,18 +146,18 @@ export function questionCardStandIn(doc: Document, c: QuestionCardContent): { qu
 		if (letter) icon.append(el("span", QC_OPTION_LETTER, letter));
 		list.append(el("button", QC_OPTION_ROW, icon, el("span", QC_OPTION_LABEL, ...contents(option))));
 	}
-	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", "I don't know")));
+	if (c.kind === "quiz") list.append(el("button", cn(QC_OPTION_ROW, "border-dashed"), mark(true), el("span", "", c.isDe ? "Weiß ich nicht" : "I don't know")));
 	if (c.kind === "ask") {
 		const input = el("div", cn(pathInputClassName(true), QC_OTHER_INPUT));
 		input.dataset.empty = "true";
-		input.dataset.placeholder = OTHER_PLACEHOLDER;
+		input.dataset.placeholder = c.isDe ? OTHER_PLACEHOLDER_DE : OTHER_PLACEHOLDER;
 		list.append(el("div", cn(QC_OPTION_ROW, "border-dashed"), mark(!c.multiSelect), input));
 	}
 	const options = el("div", "", list);
 	const confidence = c.kind === "quiz"
 		? el("div", CONFIDENCE_ROW_PAD,
 			el("div", QC_CONFIDENCE_ROW,
-				el("span", QC_CONFIDENCE_LABEL, "Confidence"),
+				el("span", QC_CONFIDENCE_LABEL, c.isDe ? "Sicherheit · Unsicher" : "Confidence"),
 				el("div", QC_CONFIDENCE_TRACK),
 				el("span", QC_CONFIDENCE_VALUE, "50%")))
 		: null;
@@ -237,6 +259,8 @@ export function QuestionDock({
 	layoutRequest,
 	onLayout,
 }: QuestionDockProps) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	// The probe-phase names (owner, 2026-10-09) canonicalize onto their
 	// teach twins for every dock concern — parse dispatch, labels, kinds:
 	// the probe quiz ("probe") is quiz-shaped, the probe free-recall
@@ -246,7 +270,12 @@ export function QuestionDock({
 	// The chip's display name carries the tool's OWN name (owner
 	// 2026-10-09): probe-phase questions label Probe/Recall in the
 	// composer; teach tools keep the standing labels.
-	const toolLabel = toolName === "probe" ? "Probe" : toolName === "recall" ? "Recall" : undefined;
+	const toolLabel =
+		toolName === "probe"
+			? (isDe ? "Vorwissen" : "Probe")
+			: toolName === "recall"
+				? (isDe ? "Abruf" : "Recall")
+				: undefined;
 	// Parse, don't cast (src/core/tool-parts.ts): the model authored this
 	// input, and only the schema the tool declared vouches for its shape.
 	// The dock mounts on input-available parts (already validated at the
@@ -273,7 +302,7 @@ export function QuestionDock({
 					label={
 						(canonical === "quiz" || canonical === "explain") &&
 						normalizeQuizType((parsed as { type?: unknown }).type) === "predict"
-							? "Prediction"
+							? (isDe ? "Vorhersage" : "Prediction")
 							: undefined
 					}
 				/>
@@ -329,6 +358,8 @@ export function QuestionDockBar({
 	 *  label Probe/Recall — the phase boundary visible in the composer. */
 	toolLabel?: string;
 }) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	if (variant === "reveal") {
 		return (
 			<button
@@ -341,13 +372,13 @@ export function QuestionDockBar({
 					<PlayIcon className="size-3.5" />
 				</span>
 				<span className="min-w-0 flex-1">
-					<span className="block text-sm font-medium">Check your understanding</span>
+					<span className="block text-sm font-medium">{isDe ? "Verständnis prüfen" : "Check your understanding"}</span>
 					<span className="block text-xs text-muted-foreground">
 						<QuestionPreview>{question}</QuestionPreview>
 					</span>
 				</span>
 				<span className="flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
-					Open <ChevronRightIcon className="size-3.5" />
+					{isDe ? "Öffnen" : "Open"} <ChevronRightIcon className="size-3.5" />
 				</span>
 			</button>
 		);
@@ -362,13 +393,17 @@ export function QuestionDockBar({
 			<span className="shrink-0 text-xs font-medium uppercase tracking-wide text-muted-foreground">
 				{label ??
 							toolLabel ??
-							(toolName === "quiz" ? "Check" : toolName === "explain" ? "Explain" : "Question")}
+							(toolName === "quiz"
+								? (isDe ? "Prüffrage" : "Check")
+								: toolName === "explain"
+									? (isDe ? "Erklären" : "Explain")
+									: (isDe ? "Frage" : "Question"))}
 			</span>
 			<span className="min-w-0 flex-1 text-muted-foreground">
 				<QuestionPreview>{question}</QuestionPreview>
 			</span>
 			<span className="flex shrink-0 items-center gap-1 text-xs font-medium">
-				Answer <ArrowDownIcon className="size-3.5" />
+				{isDe ? "Antwort" : "Answer"} <ArrowDownIcon className="size-3.5" />
 			</span>
 		</button>
 	);
@@ -396,6 +431,8 @@ function QuestionDockForm({
 	layoutRequest,
 	onLayout,
 }: Omit<QuestionDockProps, "expanded" | "onExpand" | "reveal">) {
+	const { locale, provided } = useI18n();
+	const isDe = provided && locale === "de";
 	const kind = toolQuestionKind(toolName);
 	const controller = useOptionalInteractionLayers();
 	const clipboard = useLearnerImageClipboard(Boolean(active && onPrepareSubmission), imageDraft);
@@ -850,12 +887,25 @@ function QuestionDockForm({
 		layout): right under the options, scrolling with them and sharing
 		their padding — in the stacked question area, or in the answer
 		column's scroller (owner: the same in both arrangements). */
+	const confidenceValue = CONFIDENCE_STOPS[confIdx]!;
 	const confidenceRow = kind === "quiz" ? (
 			<div ref={confidenceRef} data-question-confidence="" className={CONFIDENCE_ROW_PAD}>
-				<ConfidenceControl label="Confidence" ariaLabel="Confidence — the probability your selected answer is correct"
-					title="The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
-					value={CONFIDENCE_STOPS[confIdx]!} disabled={sel.dontKnow}
-					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))} />
+				<ConfidenceControl
+					label={isDe ? (sel.dontKnow ? "Sicherheit" : `Sicherheit · ${germanConfidenceScaleLabel(confidenceValue)}`) : "Confidence"}
+					ariaLabel={
+						isDe
+							? "Sicherheit — wie sicher bist du, dass deine Antwort stimmt"
+							: "Confidence — the probability your selected answer is correct"
+					}
+					title={
+						isDe
+							? "Wie sicher bist du, dass deine Antwort stimmt? 50 % entspricht geraten. Mit ←/→ anpassen."
+							: "The probability your selected answer is correct — 50% is a coin flip. Adjust with ←/→."
+					}
+					value={confidenceValue}
+					disabled={sel.dontKnow}
+					onChange={value => setConfIdx(CONFIDENCE_STOPS.indexOf(value))}
+				/>
 			</div>
 	) : null;
 
@@ -864,8 +914,8 @@ function QuestionDockForm({
 	const questionPart = (
 		<div ref={questionPartRef} data-question-part="">
 			<div className={QC_LABEL}>
-				{questionCardLabel(toolName, kind, qd.questionType)}
-				{qd.mode === "multi-select" && " · select all that apply"}
+				{questionCardLabel(toolName, kind, qd.questionType, isDe)}
+				{qd.mode === "multi-select" && (isDe ? " · alle Zutreffenden wählen" : " · select all that apply")}
 			</div>
 			<div className={QC_QUESTION}>
 				<ToolContentResponse>{qd.question}</ToolContentResponse>
@@ -920,7 +970,7 @@ function QuestionDockForm({
 						)}
 					>
 						<QuestionOptionMark multiple={false} selected={sel.dontKnow} />
-						<span>I don't know</span>
+						<span>{isDe ? "Weiß ich nicht" : "I don't know"}</span>
 					</button>
 				)}
 
@@ -975,7 +1025,7 @@ function QuestionDockForm({
 										submit();
 									}
 							}}
-							placeholder={OTHER_PLACEHOLDER}
+							placeholder={isDe ? OTHER_PLACEHOLDER_DE : OTHER_PLACEHOLDER}
 							className={QC_OTHER_INPUT}
 							onClick={(e) => e.stopPropagation()}
 						/>
@@ -1042,7 +1092,7 @@ function QuestionDockForm({
 					className="rounded-[10px] border border-border/70 bg-background/60 transition-colors focus-within:border-primary/50"
 				>
 					<div className="px-2.5 pt-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-						{qd.mode === "text" ? "Your answer" : "YOUR THINKING"}
+						{qd.mode === "text" ? (isDe ? "Antwort" : "Your answer") : (isDe ? "Deine Überlegung" : "YOUR THINKING")}
 					</div>
 					<LearnerImageStrip clipboard={clipboard} />
 					{qd.mode === "text" ? (
@@ -1072,7 +1122,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Type your answer…"
+							placeholder={isDe ? "Antwort eingeben…" : "Type your answer…"}
 							className="field-sizing-content lh-input max-h-48 min-h-10 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground"
 						/>
 					) : (
@@ -1104,7 +1154,7 @@ function QuestionDockForm({
 									submit();
 								}
 							}}
-							placeholder="Why this answer? Whatever comes to mind."
+							placeholder={isDe ? "Warum diese Antwort? Schreib kurz deine Überlegung auf." : "Why this answer? Whatever comes to mind."}
 							className={cn(
 								"field-sizing-content lh-input max-h-48 w-full resize-none bg-transparent px-2.5 py-2 outline-none placeholder:text-muted-foreground/70",
 								// Phase-scaled prominence: teaching invites depth,
@@ -1115,14 +1165,16 @@ function QuestionDockForm({
 					)}
 					<div className="flex items-center justify-between gap-2 p-1">
 						<span aria-hidden className="pl-1.5 text-xs text-muted-foreground">
-								{compactionRunning ? "compacting session…" : "↵ submits · ⇧↵ newline"}
+								{compactionRunning
+									? (isDe ? "Sitzung wird komprimiert…" : "compacting session…")
+									: (isDe ? "↵ sendet · ⇧↵ Zeilenumbruch" : "↵ submits · ⇧↵ newline")}
 						</span>
 						<Button
 							type="submit"
 							disabled={!canSubmit || compactionRunning || preparing}
 							className="ml-auto h-9 rounded-[6px] px-3.5 text-sm font-medium"
 						>
-							Submit answer
+							{isDe ? "Antwort senden" : "Submit answer"}
 						</Button>
 					</div>
 				</div>

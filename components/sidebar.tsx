@@ -7,7 +7,10 @@ import { MenuShell } from "@/components/menu-shell";
 import { DeleteFolderDialog, DeleteSessionDialog, folderDeleteCopy, type DeleteDialogCopy } from "@/components/delete-session-dialog";
 import { clearOpeningPrompt } from "@/components/opening-prompt";
 import type { ChatDeleteMode, ThemeMode } from "@/src/core";
-import { DumbbellIcon, FolderPlusIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon } from "lucide-react";
+import { BookOpenIcon, DumbbellIcon, FolderPlusIcon, GraduationCapIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, SearchIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
+import { LanguageSwitcher, useI18n } from "@/components/i18n";
+import { SchoolRoleSwitcher, useSchool } from "@/components/school-context";
+import { formatRelativeTime, type Locale } from "@/src/core";
 import { ActivitySection } from "@/components/activity-dock";
 import { CoverageMenuBlock } from "@/components/extraction-coverage";
 import { LhMark } from "@/components/lh-mark";
@@ -303,7 +306,17 @@ export function timeAgo(iso: string, now = new Date()): string {
  *  typography round 5): it informed no decision — clutter. messageCount
  *  still rides the API payload, so this is a one-line flip back if it's
  *  ever wanted. */
-function sessionMeta(chat: ChatListItem): string {
+function sessionMeta(chat: ChatListItem, locale?: Locale): string {
+	if (locale === "de") {
+		const ago = formatRelativeTime(chat.updatedAt, "de");
+		if (chat.compacting) return `Kontext wird verdichtet · ${ago}`;
+		if (chat.pendingQuestion) return `Wartet auf Antwort · ${ago}`;
+		if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
+			return `Aufgabe wartet · ${ago}`;
+		}
+		if (chat.busy) return "Arbeitet…";
+		return ago;
+	}
 	if (chat.compacting) return `Compacting context · ${timeAgo(chat.updatedAt)}`;
 	if (chat.pendingQuestion) return `Waiting for input · ${timeAgo(chat.updatedAt)}`;
 	if ((chat.kind ?? "teach") === "practice" && chat.pendingProblem) {
@@ -326,6 +339,7 @@ export function SessionRow({
 	onContextMenu,
 	depth = 0,
 	compact = false,
+	locale,
 }: {
 	chat: ChatListItem;
 	compact?: boolean;
@@ -338,6 +352,8 @@ export function SessionRow({
 	kbdSelected?: boolean;
 	/** Right-click opens the context menu (wave 6: Rename / Delete). */
 	onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+	/** Optional display locale (omitted in bare unit tests -> English). */
+	locale?: Locale;
 }) {
 	return (
 		<button
@@ -357,13 +373,13 @@ export function SessionRow({
 			<SessionStatus busy={chat.busy || chat.compacting} />
 			<span className="min-w-0 flex-1">
 				<span className={cn("block truncate", sidebarNameFont(compact))}>{chat.title}</span>
-				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat)}</span>}
+				{!compact && <span className="block text-xs text-muted-foreground">{sessionMeta(chat, locale)}</span>}
 			</span>
 			{/* The dumbbell rides the FAR RIGHT (owner round 6, 2026-10-05) —
 			    was left of the name; right-aligned keeps the titles flush with
 			    the teaching rows and reads cleaner. */}
 			{(chat.kind ?? "teach") === "practice" && (
-				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label="Practice session" />
+				<DumbbellIcon className="size-3.5 shrink-0 text-muted-foreground/70" aria-label={locale === "de" ? "Übungssitzung" : "Practice session"} />
 			)}
 		</button>
 	);
@@ -431,6 +447,9 @@ const KIND_FILTER_KEY = "lh:session-kind-filter";
 
 function SessionsSidebar() {
 	const { appearance: { compactSessionList } } = useAppearance();
+	const { locale, t } = useI18n();
+	const { state: schoolState, role: schoolRole, activeStudent, openAlerts } = useSchool();
+	const isStudentMode = schoolRole === "student";
 	const interactions = useInteractionLayers();
 	const { open, toggle } = useSidebar();
 	const [chats, setChats] = useState<ChatListItem[] | null>(null);
@@ -485,9 +504,16 @@ function SessionsSidebar() {
 	}, [searching, query, openFolders, setFolderOpen]);
 	const tree = useMemo(() => {
 		if (!chats) return null;
-		const include = kindFilter === "all" ? undefined : (c: ChatListItem) => (c.kind ?? "teach") === kindFilter;
+		const include = (c: ChatListItem) => {
+			if (isStudentMode && activeStudent && schoolState) {
+				const link = schoolState.sessionLinks[c.id];
+				if (!link || link.studentId !== activeStudent.id) return false;
+			}
+			if (kindFilter !== "all" && (c.kind ?? "teach") !== kindFilter) return false;
+			return true;
+		};
 		return buildSessionTree(chats, organization, { query, include });
-	}, [chats, kindFilter, organization, query]);
+	}, [chats, kindFilter, organization, query, isStudentMode, activeStudent, schoolState]);
 	const rows = useMemo(() => tree && flattenSessionTree(tree, isFolderOpen), [tree, isFolderOpen]);
 	// The keyboard walk follows the visible session rows in tree order.
 	const shown = useMemo(() => rows?.flatMap((r) => r.type === "session" ? [r.session] : []) ?? null, [rows]);
@@ -787,6 +813,7 @@ function SessionsSidebar() {
 							chat={c}
 							depth={depth}
 							compact={compactSessionList}
+							locale={locale}
 							active={pathname === `/chat/${c.id}`}
 							kbdSelected={kbdId === c.id}
 							onOpen={() => {
@@ -854,64 +881,129 @@ function SessionsSidebar() {
 					{/* Hover mirrors the ghost toggle buttons (owner ask, 2026-09-17):
 					    same size-9 chip geometry, same hover:bg-accent treatment. */}
 					<Hint
-						// Kept (owner, subtlety round 2026-09-25) but to the RIGHT
-						// of the logo, carrying its real shortcut: ⌘G jumps to
-						// the graph view (keyboard-shortcuts routes it to "/",
-						// the same destination as this logo).
-						label="Home"
+						label={isStudentMode ? t("nav.learningPlan") : t("nav.teacherCockpit")}
 						action="jump-graph"
 						side="right"
 					>
 						<Link
-							href="/"
-							aria-label="Home"
-							className="lh-no-drag flex size-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
+							href={isStudentMode ? "/lernen" : "/lehrer"}
+							aria-label={t("app.name")}
+							className="lh-no-drag flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-accent hover:text-accent-foreground dark:hover:bg-accent/50"
 						>
-							<LhMark className="size-6" />
+							<LhMark className="size-6 shrink-0" />
+							<span className="font-title text-base tracking-tight text-foreground">{t("app.name")}</span>
 						</Link>
 					</Hint>
-					<Hint label="Close sidebar" action="toggle-sidebar">
-						<Button
-							variant="ghost"
-							size="icon"
-							aria-label="Close sidebar"
-							onClick={toggle}
-							className="lh-no-drag"
-						>
-							<PanelLeftCloseIcon className="size-4" />
-						</Button>
-					</Hint>
+					<div className="lh-no-drag flex items-center gap-1">
+						<LanguageSwitcher />
+						<Hint label={t("nav.closeSidebar")} action="toggle-sidebar">
+							<Button
+								variant="ghost"
+								size="icon"
+								aria-label={t("nav.closeSidebar")}
+								onClick={toggle}
+								className="lh-no-drag"
+							>
+								<PanelLeftCloseIcon className="size-4" />
+							</Button>
+						</Hint>
+					</div>
 				</div>
 
-				{/* Core doors always lead explicit plugin sidebar placements. */}
+				{/* Role switcher: Lehrer-Cockpit vs Schüler-Lernmodus (1-click classroom preview). */}
+				<div className="mx-3 mb-2">
+					<SchoolRoleSwitcher />
+				</div>
+
+				{/* Primary school navigation doors. */}
+				<nav aria-label="Hauptnavigation" className="mx-3 mb-2 flex flex-col gap-1">
+					{isStudentMode ? (
+						<Link
+							href="/lernen"
+							data-testid="sidebar-nav-student-plan"
+							className={cn(
+								"flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors",
+								pathname === "/lernen" || pathname === "/"
+									? "bg-accent text-foreground"
+									: "text-muted-foreground hover:bg-accent hover:text-foreground",
+							)}
+						>
+							<BookOpenIcon className="size-3.5 shrink-0" />
+							<span className="truncate">{t("nav.learningPlan")}</span>
+						</Link>
+					) : (
+						<Link
+							href="/lehrer"
+							data-testid="sidebar-nav-teacher"
+							className={cn(
+								"flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors",
+								pathname === "/lehrer" || pathname === "/"
+									? "bg-accent text-foreground"
+									: "text-muted-foreground hover:bg-accent hover:text-foreground",
+							)}
+						>
+							<span className="flex min-w-0 items-center gap-2">
+								<GraduationCapIcon className="size-3.5 shrink-0" />
+								<span className="truncate">{t("nav.teacherCockpit")}</span>
+							</span>
+							{openAlerts.length > 0 && (
+								<span
+									data-testid="sidebar-open-alerts-badge"
+									className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive/20 px-1.5 text-[10px] font-semibold tabular-nums text-destructive"
+								>
+									{openAlerts.length}
+								</span>
+							)}
+						</Link>
+					)}
+					<Link
+						href="/wissensgraph"
+						data-testid="sidebar-nav-graph"
+						className={cn(
+							"flex items-center gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors",
+							pathname === "/wissensgraph"
+								? "bg-accent text-foreground"
+								: "text-muted-foreground hover:bg-accent hover:text-foreground",
+						)}
+					>
+						<WaypointsIcon className="size-3.5 shrink-0" />
+						<span className="truncate">{t("nav.knowledgeGraph")}</span>
+					</Link>
+				</nav>
+
+				{/* Core doors: shown only for teachers (students follow their learning plan with zero setup). */}
+				{!isStudentMode && (
 				<PluginSidebarActions>
 					<button
 						type="button"
 						data-testid="new-session"
-						title="Teaching"
+						title={t("nav.newLesson")}
 						onClick={() => void newSession()}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<PlusIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Teaching</span>
-						<span className="sr-only">create a new teaching session</span>
+						<span className="min-w-0 truncate">{t("nav.newLesson")}</span>
+						<span className="sr-only">{t("nav.newLesson")}</span>
 					</button>
 					<button
 						type="button"
 						data-testid="new-session-practice"
-						title="Practice"
+						title={t("nav.practice")}
 						onClick={() => router.push("/chat/new?mode=practice")}
 						className="flex min-w-0 w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<DumbbellIcon className="size-3 shrink-0" />
-						<span className="min-w-0 truncate">Practice</span>
-						<span className="sr-only">create a new practice session</span>
+						<span className="min-w-0 truncate">{t("nav.practice")}</span>
+						<span className="sr-only">{t("nav.practice")}</span>
 					</button>
 				</PluginSidebarActions>
+				)}
 
 				<div className="mx-3 mb-2 flex items-center gap-2">
-					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">Sessions</span>
-					<Hint label="Search sessions" action="sessions-search" side="bottom">
+					<span className="text-xs uppercase tracking-widest text-muted-foreground/70">
+						{isStudentMode ? (locale === "de" ? "Meine Lektionen" : "My lessons") : t("nav.sessions")}
+					</span>
+					<Hint label={t("nav.search")} action="sessions-search" side="bottom">
 					<span className="relative flex-1">
 						<Input
 							ref={searchRef}
@@ -923,16 +1015,6 @@ function SessionsSidebar() {
 								// a stale walk index would point at the wrong row.
 								setKbdIndex(null);
 							}}
-							// THE SEARCH OWNS THE WALK (owner, 2026-10-10 — the
-							// retired Alt+↑/↓/↵ cycle's successor): ↑/↓ cycle the
-							// filtered rows (wrap), Enter opens the walked row —
-							// or the FIRST match when nothing is walked (the
-							// quick-open pattern) — then blurs (focus returns to
-							// the app per the Enter law; the query stays for
-							// re-searching). Esc leaves the search (owner,
-							// keyboard wave): blur back to normal, and claim the
-							// key so the window Esc chain (dictation / abort)
-							// doesn't also fire.
 							onKeyDown={(e) => {
 								if (e.key === "Escape") {
 									if (!interactions.isElementEligible(e.currentTarget)) return;
@@ -941,12 +1023,10 @@ function SessionsSidebar() {
 									e.currentTarget.blur();
 									return;
 								}
-								// Modified keys belong to the surface (⇧↵ etc.).
 								if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
 								const n = shown?.length ?? 0;
 								if (n === 0) return;
 								if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-									// The rows move, not the caret.
 									e.preventDefault();
 									const dir = e.key === "ArrowDown" ? 1 : -1;
 									setKbdIndex((i) =>
@@ -963,18 +1043,18 @@ function SessionsSidebar() {
 									e.currentTarget.blur();
 								}
 							}}
-							placeholder="Search…"
-							aria-label="Search sessions"
+							placeholder={t("nav.search")}
+							aria-label={t("nav.search")}
 							className="h-6 rounded-sm border-border bg-background pl-6 text-xs placeholder:text-muted-foreground/60"
 						/>
 						<SearchIcon className="pointer-events-none absolute left-1.5 top-1/2 size-3 -translate-y-1/2 text-muted-foreground/70" />
 					</span>
 					</Hint>
-					{organization && (
-						<Hint label="Add folder" side="bottom">
+					{!isStudentMode && organization && (
+						<Hint label={t("nav.addFolder")} side="bottom">
 							<button
 								type="button"
-								aria-label="Add folder"
+								aria-label={t("nav.addFolder")}
 								data-testid="sidebar-add-folder"
 								onClick={() => setCreatingFolder({ parentId: null })}
 								className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -985,13 +1065,6 @@ function SessionsSidebar() {
 					)}
 				</div>
 
-				{/* The three-way filter, HEADING THE LIST (owner round 8b,
-				    2026-10-05 — moved below the search): it scopes what the
-				    list shows, so it sits directly above it as a caption row;
-				    search stays the top muscle-memory target. Order: Teaching /
-				    Practice / All — the real modes first, "All" as the escape
-				    hatch on the right, mirroring the create-buttons above.
-				    Persisted client-side. */}
 				<div data-testid="session-kind-filter-band" className="pb-2">
 				<div className="mx-3 flex items-center gap-0.5 rounded-md border border-border/60 bg-background p-0.5" data-testid="session-kind-filter">
 					{(["teach", "practice", "all"] as const).map((f) => (
@@ -1007,7 +1080,7 @@ function SessionsSidebar() {
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
-							{f === "teach" ? "Teaching" : f === "all" ? "All" : "Practice"}
+							{f === "teach" ? t("nav.lessons") : f === "all" ? t("nav.all") : t("nav.exercise")}
 						</button>
 					))}
 				</div>
@@ -1036,32 +1109,26 @@ function SessionsSidebar() {
 						</div>
 					)}
 					{rows === null ? (
-						<div className="px-4 py-4 text-xs text-muted-foreground">Loading…</div>
+						<div className="px-4 py-4 text-xs text-muted-foreground">{t("nav.loading")}</div>
 					) : rows.length === 0 && (
 						<div className="px-4 py-4 text-xs text-muted-foreground">
-							{query.trim() ? "No sessions match." : "No sessions yet."}
+							{query.trim() ? t("nav.noSessionsFound") : t("nav.noSessionsYet")}
 						</div>
 					)}
 					{/* Empty space below the list: drop here to move out of all folders. */}
-					{organization && (
+					{!isStudentMode && organization && (
 						<div data-testid="sidebar-root-drop" aria-label="Move outside folders" data-drop-active={folderDrop.dropTarget === null}
 							className={cn("min-h-16 flex-1 transition-colors", folderDrop.dropTarget === null && "bg-accent/30")}
 							{...folderDrop.dropProps(null)} />
 					)}
 				</OverlayScrollArea>
 
-					{/* Background agents (owner, sidebar round): the section is
-					    ALWAYS here — empty means empty (the header sits alone); it
-					    populates and grows when processes run. The session list is
-					    flex-1, so this pins to the bottom. Sidebar closed = the
-					    learner opted out (no ambient signal, user decision). */}
-					<ActivitySection />
+					{/* Technical background agents & Settings: teachers only (zero agent setup in student mode). */}
+					{!isStudentMode && <ActivitySection />}
 
-					{/* Settings entry (settings-app wave): same row language as
-					    New session — quiet, bottom-pinned, opens the centered
-					    dialog (also mod+, in the keyboard registry). */}
+					{!isStudentMode && (
 					<div className="px-3 pb-3 pt-1">
-						<Hint label="Settings" action="open-settings" side="right">
+						<Hint label={t("nav.settings")} action="open-settings" side="right">
 							<button
 								type="button"
 								onClick={() => openSettings()}
@@ -1069,10 +1136,11 @@ function SessionsSidebar() {
 								className="flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs uppercase tracking-wider text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 							>
 								<SettingsIcon className="size-3" />
-								Settings
+								{t("nav.settings")}
 							</button>
 						</Hint>
 					</div>
+					)}
 				</div>
 
 				{/* The context menu (wave 6 + the extraction-UX redesign): the
@@ -1101,13 +1169,8 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							Rename
+							{t("nav.rename")}
 						</button>
-						{/* Export as Markdown (owner, release polish 2026-10-06): the
-					    session-markdown engine's user-facing debut — same-origin
-						    anchor download; the route's Content-Disposition names the
-						    file. Sits with the management actions, above Delete (the
-						    destructive action stays last — the danger-fence law). */}
 						<button
 							type="button"
 							data-testid="ctx-export-md"
@@ -1123,7 +1186,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-foreground transition-colors hover:bg-accent"
 						>
-							Export as Markdown…
+							{t("nav.exportMarkdown")}
 						</button>
 						<button
 							type="button"
@@ -1135,7 +1198,7 @@ function SessionsSidebar() {
 							}}
 							className="flex items-center rounded-lg px-2.5 py-1.5 text-left text-muted-foreground/80 transition-colors hover:bg-accent hover:text-foreground"
 						>
-							Delete…
+							{t("nav.delete")}
 						</button>
 						{chats?.some((c) => c.id === ctxChatId && c.kind !== "practice") && (
 							<>
