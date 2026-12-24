@@ -1,4 +1,9 @@
-import { createOrUpdateTopic, getSchoolDashboardData, type TopicUpsertInput } from "@/src/server";
+import {
+	createOrUpdateTopic,
+	enforceTeacherApiAccess,
+	getSchoolDashboardData,
+	type TopicUpsertInput,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +12,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(req: Request) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const body: unknown = await req.json().catch(() => null);
 	if (!isPlainObject(body)) {
 		return Response.json({ error: "Ungültiger JSON-Body." }, { status: 400 });

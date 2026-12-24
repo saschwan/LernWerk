@@ -1,8 +1,9 @@
-import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { ChatFromSeed } from "@/components/chat";
 import { serializeSessionSeed } from "@/components/session-seed";
-import { slotsConfigured } from "@/src/core";
-import { compactionInFlight, firstComposerModel, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
+import { AUTH_COOKIE_NAME, canAccessSchoolChat, slotsConfigured } from "@/src/core";
+import { compactionInFlight, ensureSchoolState, firstComposerModel, getAuthUserFromCookieValue, getChat, isTurnRunning, projectNativePoseMessages, readDispatchJobStatuses, readSettingsRecord, turnFailure } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,14 @@ export default async function ChatPage({
 	params: Promise<{ id: string }>;
 	searchParams: Promise<{ prompt?: string }>;
 }) {
-	const [{ id }, { prompt }] = await Promise.all([params, searchParams]);
+	const [{ id }, { prompt }, cookieStore] = await Promise.all([params, searchParams, cookies()]);
+	const authUser = await getAuthUserFromCookieValue(cookieStore.get(AUTH_COOKIE_NAME)?.value);
+	if (authUser?.role === "student") {
+		const school = ensureSchoolState();
+		if (!canAccessSchoolChat(authUser, id, school.sessionLinks)) {
+			redirect("/lernen");
+		}
+	}
 	const chat = getChat(id);
 	if (!chat) notFound();
 	// The persistent setup CTA's seed (BYOK, owner 2026-09-22): slotsConfigured

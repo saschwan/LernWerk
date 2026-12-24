@@ -1,5 +1,10 @@
 import type { AlertStatus } from "@/src/core";
-import { getSchoolDashboardData, updateAlertStatus, type UpdateAlertStatusPatch } from "@/src/server";
+import {
+	enforceTeacherApiAccess,
+	getSchoolDashboardData,
+	updateAlertStatus,
+	type UpdateAlertStatusPatch,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +13,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function PATCH(req: Request, context: { params: Promise<{ id: string }> }) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const { id } = await context.params;
 	if (!id?.trim()) {
 		return Response.json({ error: "Warnungs-ID fehlt." }, { status: 400 });

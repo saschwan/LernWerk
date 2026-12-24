@@ -14,7 +14,9 @@ import {
 	createEmptySchoolState,
 	DEFAULT_ALERT_HOOK_CONFIG,
 	type ClassOverview,
+	type CurriculumGoal,
 	type CurriculumTopic,
+	type SchoolClass,
 	type SchoolRole,
 	type SchoolState,
 	type SchoolStudent,
@@ -25,8 +27,14 @@ import {
 	type TopicDifficulty,
 	type TopicReleaseStatus,
 } from "../core/school.ts";
+import type { AuthUser } from "../core/school-auth.ts";
 import type { SourceOrganization } from "../core/source-organization.ts";
 import { schoolStore } from "../store/school.ts";
+import {
+	getAuthUserFromRequest,
+	registerStudentAccount,
+	type RegisterStudentAccountResult,
+} from "./school-auth.ts";
 import { stores } from "./stores.ts";
 
 // ─── State boot & demo seeding ──────────────────────────────────────────────
@@ -107,6 +115,47 @@ export function resetDemoClassroom(now: Date = new Date()): SchoolState {
 	return seedDemoClassroom(now);
 }
 
+// ─── API route authorization helpers ────────────────────────────────────────
+
+/**
+ * Resolve the request's auth user and enforce teacher-only API access.
+ * - Students ALWAYS receive 403.
+ * - Unauthenticated callers receive 401 outside NODE_ENV=test.
+ * - Teachers (and cookie-less unit tests under NODE_ENV=test) are allowed.
+ */
+export async function enforceTeacherApiAccess(
+	req?: Request,
+): Promise<{ authUser: AuthUser | null } | { response: Response }> {
+	const authUser = req ? await getAuthUserFromRequest(req) : null;
+	if (authUser?.role === "student") {
+		return {
+			response: Response.json({ error: "Nur für Lehrkräfte zugänglich." }, { status: 403 }),
+		};
+	}
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return {
+			response: Response.json({ error: "Nicht angemeldet." }, { status: 401 }),
+		};
+	}
+	return { authUser };
+}
+
+/**
+ * Resolve the request's auth user and require authentication outside NODE_ENV=test.
+ * Students and teachers are both allowed; callers inspect `authUser` for role scoping.
+ */
+export async function enforceAuthenticatedApiAccess(
+	req?: Request,
+): Promise<{ authUser: AuthUser | null } | { response: Response }> {
+	const authUser = req ? await getAuthUserFromRequest(req) : null;
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return {
+			response: Response.json({ error: "Nicht angemeldet." }, { status: 401 }),
+		};
+	}
+	return { authUser };
+}
+
 // ─── Dashboard & context switching ──────────────────────────────────────────
 
 export interface SchoolDashboardData {
@@ -123,6 +172,120 @@ export function getSchoolDashboardData(): SchoolDashboardData {
 	}
 	const overview = computeClassOverview(state, chatsById);
 	return { state, overview };
+}
+
+/**
+ * Return role-scoped dashboard data:
+ * - For an authenticated student: strictly isolated to ONLY that student,
+ *   their own class, their class's topics with confidential teacher guidance
+ *   (`pedagogicalHints`, `commonMisconceptions`) stripped, their own session
+ *   links, zero alerts, and a single-student overview.
+ * - For teachers (or unauthenticated test calls): full classroom view.
+ */
+export function getScopedSchoolDashboardData(user: AuthUser | null): SchoolDashboardData {
+	if (user?.role === "student" && user.studentId) {
+		const full = getSchoolDashboardData();
+		const student = full.state.students.find((s) => s.id === user.studentId);
+		const studentClassId = student?.classId ?? user.classId ?? "";
+
+		const scopedClasses = studentClassId
+			? full.state.classes.filter((c) => c.id === studentClassId)
+			: [];
+		const scopedTopics: CurriculumTopic[] = studentClassId
+			? full.state.topics
+					.filter((t) => t.classId === studentClassId)
+					.map((t) => ({
+						...t,
+						teacherGuidance: {
+							...t.teacherGuidance,
+							pedagogicalHints: "",
+							commonMisconceptions: [],
+						},
+					}))
+			: [];
+		const scopedSessionLinks = Object.fromEntries(
+			Object.entries(full.state.sessionLinks).filter(([, link]) => link.studentId === user.studentId),
+		);
+
+		const { studentLockPin: _omitPin, ...stateRest } = full.state;
+		const scopedState: SchoolState = {
+			...stateRest,
+			activeRole: "student",
+			activeStudentId: user.studentId,
+			activeClassId: studentClassId,
+			classes: scopedClasses,
+			students: student ? [student] : [],
+			topics: scopedTopics,
+			sessionLinks: scopedSessionLinks,
+			alerts: [],
+			hookConfig: {
+				...full.state.hookConfig,
+				webhookUrl: "",
+			},
+		};
+
+		const scopedChatsById: Record<string, ChatRecord> = {};
+		for (const chatId of Object.keys(scopedSessionLinks)) {
+			const record = stores.chatStore.getChat(chatId);
+			if (record) scopedChatsById[chatId] = record;
+		}
+		const scopedOverview = computeClassOverview(scopedState, scopedChatsById);
+
+		return {
+			state: scopedState,
+			overview: scopedOverview,
+		};
+	}
+
+	return getSchoolDashboardData();
+}
+
+export interface AddSchoolClassInput {
+	name: string;
+	schoolType?: string;
+	gradeLevel?: string;
+	teacherName?: string;
+	subjectIds?: string[];
+}
+
+export function addSchoolClass(
+	input: AddSchoolClassInput,
+): { state: SchoolState; schoolClass: SchoolClass } {
+	const trimmedName = input.name?.trim();
+	if (!trimmedName) {
+		throw new Error("Klassenname darf nicht leer sein.");
+	}
+
+	const state = ensureSchoolState();
+	const subjectIds = Array.isArray(input.subjectIds)
+		? Array.from(
+				new Set(
+					input.subjectIds
+						.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+						.map((id) => id.trim()),
+				),
+			)
+		: [];
+
+	const schoolClass: SchoolClass = {
+		id: `cls_${randomUUID().slice(0, 8)}`,
+		name: trimmedName,
+		schoolType: typeof input.schoolType === "string" ? input.schoolType.trim() : "",
+		gradeLevel: typeof input.gradeLevel === "string" ? input.gradeLevel.trim() : "",
+		teacherName: typeof input.teacherName === "string" ? input.teacherName.trim() : "",
+		subjectIds,
+	};
+
+	const nowIso = new Date().toISOString();
+	const next: SchoolState = {
+		...state,
+		activeClassId: schoolClass.id,
+		classes: [...state.classes, schoolClass],
+		updatedAt: nowIso,
+	};
+	schoolStore.writeSchoolState(next);
+	emit("school-changed", {});
+	return { state: next, schoolClass };
 }
 
 export interface UpdateSchoolContextPatch {
@@ -178,11 +341,47 @@ export interface TopicUpsertInput {
 	prerequisites?: string[];
 	releaseStatus?: TopicReleaseStatus;
 	teacherGuidance?: Partial<TeacherGuidance>;
+	goals?: CurriculumGoal[];
+	requiredGoalsToPass?: number;
+	visualIds?: string[];
 }
 
 const VALID_DIFFICULTIES = new Set<TopicDifficulty>(["basis", "mittel", "erweitert"]);
 const VALID_STRICTNESS = new Set<SocraticStrictness>(["sanft", "ausgewogen", "fordernd"]);
 const VALID_RELEASES = new Set<TopicReleaseStatus>(["locked", "available", "recommended"]);
+
+function normalizeTopicGoals(raw: unknown): CurriculumGoal[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const seen = new Set<string>();
+	const goals: CurriculumGoal[] = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const rec = item as Partial<CurriculumGoal>;
+		const id = typeof rec.id === "string" ? rec.id.trim() : "";
+		const title = typeof rec.title === "string" ? rec.title.trim() : "";
+		if (!id || !title || seen.has(id)) continue;
+		seen.add(id);
+		goals.push({
+			id,
+			title,
+			description: typeof rec.description === "string" ? rec.description.trim() : "",
+			masteryCriteria: typeof rec.masteryCriteria === "string" ? rec.masteryCriteria.trim() : "",
+		});
+	}
+	return goals.length > 0 ? goals : undefined;
+}
+
+function normalizeVisualIds(raw: unknown): string[] | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const ids = Array.from(
+		new Set(
+			raw
+				.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+				.map((id) => id.trim()),
+		),
+	);
+	return ids.length > 0 ? ids : undefined;
+}
 
 export function createOrUpdateTopic(input: TopicUpsertInput): { state: SchoolState; topic: CurriculumTopic } {
 	const state = ensureSchoolState();
@@ -208,6 +407,16 @@ export function createOrUpdateTopic(input: TopicUpsertInput): { state: SchoolSta
 		allowPracticeMode: rawG.allowPracticeMode ?? prevGuidance?.allowPracticeMode ?? true,
 	};
 
+	const goals = input.goals !== undefined ? normalizeTopicGoals(input.goals) : existing?.goals;
+	const visualIds = input.visualIds !== undefined ? normalizeVisualIds(input.visualIds) : existing?.visualIds;
+	const maxGoals = goals ? goals.length : 50;
+	const rawRequired =
+		typeof input.requiredGoalsToPass === "number" && Number.isFinite(input.requiredGoalsToPass)
+			? input.requiredGoalsToPass
+			: existing?.requiredGoalsToPass;
+	const requiredGoalsToPass =
+		rawRequired !== undefined ? Math.max(1, Math.min(maxGoals, Math.round(rawRequired))) : undefined;
+
 	const maxOrder = state.topics.reduce((max, t) => Math.max(max, t.order), 0);
 	const topic: CurriculumTopic = {
 		id: existing?.id ?? (input.id?.trim() || `top_${randomUUID().slice(0, 8)}`),
@@ -229,6 +438,9 @@ export function createOrUpdateTopic(input: TopicUpsertInput): { state: SchoolSta
 			? (input.releaseStatus as TopicReleaseStatus)
 			: existing?.releaseStatus ?? "available",
 		teacherGuidance,
+		...(goals ? { goals } : {}),
+		...(requiredGoalsToPass !== undefined ? { requiredGoalsToPass } : {}),
+		...(visualIds ? { visualIds } : {}),
 		createdAt: existing?.createdAt ?? nowIso,
 		updatedAt: nowIso,
 	};
@@ -297,7 +509,7 @@ function deriveAvatarHue(name: string, index: number): number {
 
 export function addStudentToClass(
 	input: AddStudentInput,
-): { state: SchoolState; student: SchoolStudent } {
+): { state: SchoolState; student: SchoolStudent; credentials: RegisterStudentAccountResult } {
 	const trimmedName = input.name?.trim();
 	if (!trimmedName) {
 		throw new Error("Name der Schülerin / des Schülers darf nicht leer sein.");
@@ -340,8 +552,15 @@ export function addStudentToClass(
 		updatedAt: nowIso,
 	};
 	schoolStore.writeSchoolState(next);
+	const credentials = registerStudentAccount({
+		studentId: student.id,
+		name: student.name,
+		classId: student.classId,
+		initials: student.initials,
+		avatarHue: student.avatarHue,
+	});
 	emit("school-changed", {});
-	return { state: next, student };
+	return { state: next, student, credentials };
 }
 
 export interface StudentProfilePatch {

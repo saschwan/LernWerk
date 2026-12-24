@@ -16,6 +16,7 @@ import type {
 	AlertHookConfig,
 	AlertSeverity,
 	AlertStatus,
+	AuthUser,
 	ClassOverview,
 	CurriculumTopic,
 	SchoolClass,
@@ -29,6 +30,7 @@ import { useNotifyHub, useServerEvent, useServerResync } from "@/components/serv
 export interface SchoolContextValue {
 	state: SchoolState | null;
 	overview: ClassOverview | null;
+	authUser: AuthUser | null;
 	loading: boolean;
 	error: string | null;
 	role: SchoolRole;
@@ -36,6 +38,13 @@ export interface SchoolContextValue {
 	activeStudent: SchoolStudent | null;
 	openAlerts: TeacherAlert[];
 	refresh: () => Promise<void>;
+	logout: () => Promise<void>;
+	createClass: (input: {
+		name: string;
+		schoolType?: string;
+		gradeLevel?: string;
+		teacherName?: string;
+	}) => Promise<SchoolClass | null>;
 	setRole: (role: SchoolRole) => Promise<void>;
 	setActiveStudent: (studentId: string) => Promise<void>;
 	setActiveClass: (classId: string) => Promise<void>;
@@ -71,6 +80,7 @@ export interface SchoolContextValue {
 const FALLBACK_CONTEXT: SchoolContextValue = {
 	state: null,
 	overview: null,
+	authUser: null,
 	loading: false,
 	error: null,
 	role: "teacher",
@@ -78,6 +88,8 @@ const FALLBACK_CONTEXT: SchoolContextValue = {
 	activeStudent: null,
 	openAlerts: [],
 	refresh: async () => {},
+	logout: async () => {},
+	createClass: async () => null,
 	setRole: async () => {},
 	setActiveStudent: async () => {},
 	setActiveClass: async () => {},
@@ -228,6 +240,7 @@ async function readJsonSafe<T>(res: Response): Promise<T | null> {
 export function SchoolProvider({ children }: { children: ReactNode }) {
 	const [state, setState] = useState<SchoolState | null>(null);
 	const [overview, setOverview] = useState<ClassOverview | null>(null);
+	const [authUser, setAuthUser] = useState<AuthUser | null>(null);
 	const [loading, setLoading] = useState<boolean>(true);
 	const [error, setError] = useState<string | null>(null);
 	const [toastEvent, setToastEvent] = useState<PendingToastAlert | null>(null);
@@ -243,9 +256,28 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 
 	const refresh = useCallback(async () => {
 		try {
-			const res = await fetch("/api/school/state", { cache: "no-store" });
-			const data = await readJsonSafe<DashboardPayload>(res);
-			if (!res.ok) {
+			const meRes = await fetch("/api/school/auth/me", { cache: "no-store" }).catch(() => null);
+			let currentUser: AuthUser | null | undefined;
+			if (meRes?.ok) {
+				const meData = await readJsonSafe<{ user?: AuthUser | null }>(meRes);
+				currentUser = meData?.user ?? null;
+				setAuthUser(currentUser);
+			}
+			if (currentUser === null) {
+				setState(null);
+				setOverview(null);
+				setError(null);
+				return;
+			}
+			const stateRes = await fetch("/api/school/state", { cache: "no-store" });
+			const data = await readJsonSafe<DashboardPayload & { unauthenticated?: boolean }>(stateRes);
+			if (!stateRes.ok) {
+				if (stateRes.status === 401 || data?.unauthenticated) {
+					setState(null);
+					setOverview(null);
+					setError(null);
+					return;
+				}
 				setError(data?.error ?? "Schuldaten konnten nicht geladen werden.");
 				return;
 			}
@@ -262,8 +294,45 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 		void refresh();
 	}, [refresh]);
 
-	const role: SchoolRole = state?.activeRole ?? "teacher";
+	const role: SchoolRole = authUser?.role ?? state?.activeRole ?? "teacher";
 	roleRef.current = role;
+
+	const logout = useCallback(async () => {
+		try {
+			await fetch("/api/school/auth/logout", { method: "POST" });
+		} finally {
+			setAuthUser(null);
+			setState(null);
+			setOverview(null);
+			if (typeof window !== "undefined") {
+				window.location.assign("/login");
+			}
+		}
+	}, []);
+
+	const createClass = useCallback(
+		async (input: { name: string; schoolType?: string; gradeLevel?: string; teacherName?: string }) => {
+			try {
+				const res = await fetch("/api/school/classes", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(input),
+				});
+				const data = await readJsonSafe<DashboardPayload & { schoolClass?: SchoolClass }>(res);
+				if (!res.ok) {
+					setError(data?.error ?? "Klasse konnte nicht erstellt werden.");
+					return null;
+				}
+				applyDashboard(data);
+				setError(null);
+				return data?.schoolClass ?? null;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Netzwerkfehler beim Erstellen der Klasse.");
+				return null;
+			}
+		},
+		[applyDashboard],
+	);
 
 	const dismissToast = useCallback(() => {
 		if (toastTimerRef.current) {
@@ -580,19 +649,24 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 
 	const activeStudent = useMemo<SchoolStudent | null>(() => {
 		if (!state) return null;
+		if (authUser?.role === "student" && authUser.studentId) {
+			return state.students.find((s) => s.id === authUser.studentId) ?? state.students[0] ?? null;
+		}
 		return state.students.find((s) => s.id === state.activeStudentId) ?? state.students[0] ?? null;
-	}, [state]);
+	}, [state, authUser]);
 
 	const openAlerts = useMemo<TeacherAlert[]>(() => {
+		if (role === "student") return [];
 		if (overview) return overview.openAlerts;
 		if (!state) return [];
 		return state.alerts.filter((a) => a.status === "open");
-	}, [overview, state]);
+	}, [overview, state, role]);
 
 	const value = useMemo<SchoolContextValue>(
 		() => ({
 			state,
 			overview,
+			authUser,
 			loading,
 			error,
 			role,
@@ -600,6 +674,8 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 			activeStudent,
 			openAlerts,
 			refresh,
+			logout,
+			createClass,
 			setRole,
 			setActiveStudent,
 			setActiveClass,
@@ -617,6 +693,7 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 		[
 			state,
 			overview,
+			authUser,
 			loading,
 			error,
 			role,
@@ -624,6 +701,8 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 			activeStudent,
 			openAlerts,
 			refresh,
+			logout,
+			createClass,
 			setRole,
 			setActiveStudent,
 			setActiveClass,

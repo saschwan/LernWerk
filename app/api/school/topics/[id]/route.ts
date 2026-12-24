@@ -1,4 +1,10 @@
-import { createOrUpdateTopic, deleteTopic, getSchoolDashboardData, type TopicUpsertInput } from "@/src/server";
+import {
+	createOrUpdateTopic,
+	deleteTopic,
+	enforceTeacherApiAccess,
+	getSchoolDashboardData,
+	type TopicUpsertInput,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +13,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const { id } = await context.params;
 	if (!id?.trim()) {
 		return Response.json({ error: "Themen-ID fehlt." }, { status: 400 });
@@ -43,7 +52,10 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 	}
 }
 
-export async function DELETE(_req: Request, context: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, context: { params: Promise<{ id: string }> }) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const { id } = await context.params;
 	if (!id?.trim()) {
 		return Response.json({ error: "Themen-ID fehlt." }, { status: 400 });

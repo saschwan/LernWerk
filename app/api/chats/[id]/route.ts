@@ -1,8 +1,45 @@
-import { compactionInFlight, deleteChatSession, getChat, isTurnRunning, sessionCoverage, sessionCost, stores, turnFailure, type ChatDeleteMode, pluginQuestionAvailabilityOf, reconcilePluginQuestionCompatibility, type QuestionTypeResolver, getPluginQuestionTypeResolver, getPluginHost, pluginProblemAvailabilityOf, type ProblemTypeResolver, projectNativePoseMessages, sideChats } from "@/src/server";
-import { pendingPluginQuestionOf, activeProblemOf } from "@/src/core";
+import {
+	compactionInFlight,
+	deleteChatSession,
+	ensureSchoolState,
+	getAuthUserFromRequest,
+	getChat,
+	isTurnRunning,
+	sessionCoverage,
+	sessionCost,
+	stores,
+	turnFailure,
+	type ChatDeleteMode,
+	pluginQuestionAvailabilityOf,
+	reconcilePluginQuestionCompatibility,
+	type QuestionTypeResolver,
+	getPluginQuestionTypeResolver,
+	getPluginHost,
+	pluginProblemAvailabilityOf,
+	type ProblemTypeResolver,
+	projectNativePoseMessages,
+	sideChats,
+} from "@/src/server";
+import { activeProblemOf, canAccessSchoolChat, pendingPluginQuestionOf } from "@/src/core";
+
+async function enforceChatAccess(req: Request, chatId: string): Promise<Response | null> {
+	const authUser = await getAuthUserFromRequest(req);
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return Response.json({ error: "Nicht angemeldet." }, { status: 401 });
+	}
+	if (authUser?.role === "student") {
+		const school = ensureSchoolState();
+		if (!canAccessSchoolChat(authUser, chatId, school.sessionLinks)) {
+			return Response.json({ error: "Zugriff verweigert." }, { status: 403 });
+		}
+	}
+	return null;
+}
 
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
+	const denied = await enforceChatAccess(req, id);
+	if (denied) return denied;
 	if (new URL(req.url).searchParams.get("view") === "stats") {
 		// Stats refreshes don't adopt history or need plugin availability.
 		const chat = getChat(id);
@@ -61,6 +98,8 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
  */
 export async function PUT(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
+	const denied = await enforceChatAccess(req, id);
+	if (denied) return denied;
 	if (!getChat(id)) return Response.json({ error: "Not found" }, { status: 404 });
 	const body = (await req.json().catch(() => null)) as { title?: unknown } | null;
 	if (typeof body?.title !== "string" || body.title.trim() === "") {
@@ -93,6 +132,8 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
  */
 export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
+	const denied = await enforceChatAccess(req, id);
+	if (denied) return denied;
 	const mode = new URL(req.url).searchParams.get("mode");
 	if (mode !== "preserve-graph" && mode !== "delete-nodes") {
 		return Response.json(

@@ -74,3 +74,5 @@ export * from "./custom-provider.ts";
 export { customProviderGet, customProviderMutation } from "./custom-provider-http.ts";
 export * from "./school.ts";
 export * from "./school-hooks.ts";
+export * from "./school-auth.ts";
+export * from "./visual-provider.ts";

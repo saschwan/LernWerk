@@ -1,5 +1,12 @@
 import type { SchoolRole } from "@/src/core";
-import { getSchoolDashboardData, updateSchoolContext, type UpdateSchoolContextPatch } from "@/src/server";
+import {
+	enforceAuthenticatedApiAccess,
+	getAuthUserFromRequest,
+	getSchoolDashboardData,
+	getScopedSchoolDashboardData,
+	updateSchoolContext,
+	type UpdateSchoolContextPatch,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -7,14 +14,40 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export async function GET() {
-	return Response.json(getSchoolDashboardData());
+export async function GET(req?: Request) {
+	const authUser = req ? await getAuthUserFromRequest(req) : null;
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return Response.json(
+			{ state: null, overview: null, unauthenticated: true },
+			{ status: 401 },
+		);
+	}
+	return Response.json(getScopedSchoolDashboardData(authUser));
 }
 
 export async function PUT(req: Request) {
+	const auth = await enforceAuthenticatedApiAccess(req);
+	if ("response" in auth) return auth.response;
+
 	const body: unknown = await req.json().catch(() => null);
 	if (!isPlainObject(body)) {
 		return Response.json({ error: "Ungültiger JSON-Body." }, { status: 400 });
+	}
+
+	if (auth.authUser?.role === "student") {
+		const attemptsTeacherRole = body.activeRole !== undefined && body.activeRole !== "student";
+		const attemptsOtherStudent =
+			body.activeStudentId !== undefined && body.activeStudentId !== auth.authUser.studentId;
+		const attemptsOtherClass =
+			body.activeClassId !== undefined &&
+			Boolean(auth.authUser.classId) &&
+			body.activeClassId !== auth.authUser.classId;
+		const attemptsPinChange = body.studentLockPin !== undefined;
+
+		if (attemptsTeacherRole || attemptsOtherStudent || attemptsOtherClass || attemptsPinChange) {
+			return Response.json({ error: "Nur für Lehrkräfte zugänglich." }, { status: 403 });
+		}
+		return Response.json(getScopedSchoolDashboardData(auth.authUser));
 	}
 
 	const patch: UpdateSchoolContextPatch = {};

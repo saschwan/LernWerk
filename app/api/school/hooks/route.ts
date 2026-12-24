@@ -1,5 +1,5 @@
 import type { AlertHookConfig } from "@/src/core";
-import { getSchoolDashboardData, updateAlertHookConfig } from "@/src/server";
+import { enforceTeacherApiAccess, getSchoolDashboardData, updateAlertHookConfig } from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +18,9 @@ const NUMERIC_KEYS = [
 ] as const;
 
 export async function PUT(req: Request) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const body: unknown = await req.json().catch(() => null);
 	if (!isPlainObject(body)) {
 		return Response.json({ error: "Ungültiger JSON-Body." }, { status: 400 });

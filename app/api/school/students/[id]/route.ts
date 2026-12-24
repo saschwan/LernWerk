@@ -1,6 +1,7 @@
 import type { StudentTopicOverride } from "@/src/core";
 import {
 	addTeacherImpulse,
+	enforceTeacherApiAccess,
 	getSchoolDashboardData,
 	updateStudentProfile,
 	type StudentProfilePatch,
@@ -13,6 +14,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function PUT(req: Request, context: { params: Promise<{ id: string }> }) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const { id } = await context.params;
 	if (!id?.trim()) {
 		return Response.json({ error: "Schüler-ID fehlt." }, { status: 400 });
@@ -57,6 +61,9 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 }
 
 export async function POST(req: Request, context: { params: Promise<{ id: string }> }) {
+	const guard = await enforceTeacherApiAccess(req);
+	if ("response" in guard) return guard.response;
+
 	const { id } = await context.params;
 	if (!id?.trim()) {
 		return Response.json({ error: "Schüler-ID fehlt." }, { status: 400 });

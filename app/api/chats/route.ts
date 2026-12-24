@@ -1,6 +1,16 @@
-import { chainsForSelection, formatChainLine } from "@/src/core";
+import { canAccessSchoolChat, chainsForSelection, formatChainLine } from "@/src/core";
 import { newGraphContextMessage, type GraphContextPick } from "@/src/core";
-import { compactionInFlight, createChat, isTurnRunning, listChats, readSettingsRecord, stores, titleFromPrompt } from "@/src/server";
+import {
+	compactionInFlight,
+	createChat,
+	ensureSchoolState,
+	getAuthUserFromRequest,
+	isTurnRunning,
+	listChats,
+	readSettingsRecord,
+	stores,
+	titleFromPrompt,
+} from "@/src/server";
 import type { ChatListItem } from "@/src/core";
 
 /** The session picker's list: record-derived summaries (phase, pending
@@ -10,8 +20,16 @@ import type { ChatListItem } from "@/src/core";
  *  count — the sidebar's Background agents section is their channel now
  *  (a running spinner per row would double-signal them), so busy means
  *  exactly "a teach turn is in flight". */
-export async function GET() {
-	const chats: ChatListItem[] = listChats().map((c) => ({
+export async function GET(req?: Request) {
+	const authUser = req ? await getAuthUserFromRequest(req) : null;
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return Response.json({ chats: [] }, { status: 401 });
+	}
+	const school = authUser?.role === "student" ? ensureSchoolState() : null;
+	const visibleChats = school
+		? listChats().filter((c) => canAccessSchoolChat(authUser, c.id, school.sessionLinks))
+		: listChats();
+	const chats: ChatListItem[] = visibleChats.map((c) => ({
 		...c,
 		busy: isTurnRunning(c.id),
 		compacting: compactionInFlight(c.id),
@@ -20,6 +38,10 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+	const authUser = await getAuthUserFromRequest(req);
+	if (!authUser && process.env.NODE_ENV !== "test") {
+		return Response.json({ error: "Nicht angemeldet." }, { status: 401 });
+	}
 	const body = (await req.json().catch(() => ({}))) as { title?: unknown; kind?: unknown; graphContext?: unknown } | null;
 	if (body === null) return Response.json({ error: "Invalid JSON body" }, { status: 400 });
 	const title = typeof body.title === "string" ? body.title : "";

@@ -1,4 +1,8 @@
-import { ensureSchoolState, launchStudentTopicSession } from "@/src/server";
+import {
+	enforceAuthenticatedApiAccess,
+	ensureSchoolState,
+	launchStudentTopicSession,
+} from "@/src/server";
 
 export const dynamic = "force-dynamic";
 
@@ -7,6 +11,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 export async function POST(req: Request) {
+	const auth = await enforceAuthenticatedApiAccess(req);
+	if ("response" in auth) return auth.response;
+
 	const body: unknown = await req.json().catch(() => null);
 	if (!isPlainObject(body)) {
 		return Response.json({ error: "Ungültiger JSON-Body." }, { status: 400 });
@@ -24,11 +31,19 @@ export async function POST(req: Request) {
 		return Response.json({ error: "studentId muss ein Text sein." }, { status: 400 });
 	}
 
-	const state = ensureSchoolState();
-	const studentId =
-		typeof body.studentId === "string" && body.studentId.trim()
-			? body.studentId.trim()
-			: state.activeStudentId;
+	let studentId: string;
+	if (auth.authUser?.role === "student") {
+		if (!auth.authUser.studentId) {
+			return Response.json({ error: "Kein Schülerprofil zugeordnet." }, { status: 403 });
+		}
+		studentId = auth.authUser.studentId;
+	} else {
+		const state = ensureSchoolState();
+		studentId =
+			typeof body.studentId === "string" && body.studentId.trim()
+				? body.studentId.trim()
+				: state.activeStudentId;
+	}
 
 	if (!studentId) {
 		return Response.json({ error: "Schüler-ID (studentId) ist erforderlich." }, { status: 400 });

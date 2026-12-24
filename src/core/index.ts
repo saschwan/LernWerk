@@ -122,3 +122,6 @@ export * from "./i18n.ts";
 export * from "./school.ts";
 export * from "./struggle-detector.ts";
 export * from "./school-analytics.ts";
+export * from "./school-auth.ts";
+export * from "./curriculum-tree.ts";
+export * from "./visual-sources.ts";
