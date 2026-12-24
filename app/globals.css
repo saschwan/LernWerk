@@ -122,6 +122,17 @@
    <html class="light">, and with equal specificity the later rule wins. */
 .light {
 	color-scheme: light;
+	--zebis-stone: #f5f1ed;
+	--zebis-teal: #3cb7ba;
+	--zebis-teal-dark: #297679;
+	--zebis-teal-tint: #ecffff;
+	--zebis-terracotta: #ed9a62;
+	--zebis-terracotta-tint: #fff1e8;
+	--zebis-sage: #52b89a;
+	--zebis-sage-tint: #ecf7f4;
+	--zebis-rose: #e4706e;
+	--zebis-rose-tint: #fff3f3;
+	--zebis-purple: #761aae;
 }
 
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */

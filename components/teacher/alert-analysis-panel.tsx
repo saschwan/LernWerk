@@ -4,11 +4,11 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
 	AlertTriangle,
+	ArrowRight,
 	Check,
 	CheckCircle2,
 	ChevronDown,
 	ChevronUp,
-	ExternalLink,
 	Eye,
 	Hand,
 	Lightbulb,
@@ -44,35 +44,30 @@ export interface AlertAnalysisPanelProps {
 }
 
 type StatusFilter = AlertStatus | "all";
-type SeverityFilter = AlertSeverity | "all";
 
 const SEVERITY_META: Record<
 	AlertSeverity,
-	{ label: string; bar: string; badge: string; meter: string }
+	{ label: string; bar: string; badge: string }
 > = {
 	kritisch: {
 		label: "Kritisch",
-		bar: "bg-rose-500",
-		badge: "border-rose-500/40 bg-rose-500/15 text-rose-400",
-		meter: "bg-rose-500",
+		bar: "bg-[#e4706e]",
+		badge: "border-[#e4706e]/40 bg-[#fff3f3] text-[#a62d2b]",
 	},
 	hoch: {
 		label: "Hoch",
-		bar: "bg-orange-500",
-		badge: "border-orange-500/40 bg-orange-500/15 text-orange-400",
-		meter: "bg-orange-500",
+		bar: "bg-[#ed9a62]",
+		badge: "border-[#ed9a62]/45 bg-[#fff1e8] text-[#9a4d17]",
 	},
 	mittel: {
 		label: "Mittel",
-		bar: "bg-amber-500",
-		badge: "border-amber-500/40 bg-amber-500/15 text-amber-400",
-		meter: "bg-amber-500",
+		bar: "bg-[#ed9a62]/80",
+		badge: "border-[#ed9a62]/35 bg-[#fff7f1] text-[#8a5111]",
 	},
 	hinweis: {
 		label: "Hinweis",
-		bar: "bg-sky-500",
-		badge: "border-sky-500/40 bg-sky-500/15 text-sky-400",
-		meter: "bg-sky-500",
+		bar: "bg-[#3cb7ba]",
+		badge: "border-[#3cb7ba]/40 bg-[#ecffff] text-[#1f5c5f]",
 	},
 };
 
@@ -82,14 +77,6 @@ const STATUS_LABELS: Record<StatusFilter, string> = {
 	resolved: "Gelöst",
 	all: "Alle",
 };
-
-const SEVERITY_FILTERS: readonly { value: SeverityFilter; label: string }[] = [
-	{ value: "all", label: "Alle" },
-	{ value: "kritisch", label: "Kritisch" },
-	{ value: "hoch", label: "Hoch" },
-	{ value: "mittel", label: "Mittel" },
-	{ value: "hinweis", label: "Hinweis" },
-];
 
 export function AlertAnalysisPanel({
 	alerts,
@@ -101,7 +88,6 @@ export function AlertAnalysisPanel({
 }: AlertAnalysisPanelProps) {
 	const { formatTimeAgo } = useI18n();
 	const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
-	const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("all");
 
 	const studentById = useMemo(
 		() => new Map(students.map((s) => [s.id, s])),
@@ -131,19 +117,28 @@ export function AlertAnalysisPanel({
 
 	const filteredAlerts = useMemo(() => {
 		return alerts
-			.filter((alert) => {
-				if (statusFilter !== "all" && alert.status !== statusFilter) return false;
-				if (severityFilter !== "all" && alert.severity !== severityFilter) return false;
-				return true;
-			})
+			.filter((alert) => statusFilter === "all" || alert.status === statusFilter)
 			.sort(compareTeacherAlerts);
-	}, [alerts, statusFilter, severityFilter]);
+	}, [alerts, statusFilter]);
 
 	return (
 		<section className="space-y-4">
-			{/* Filter bar */}
-			<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
-				<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Status-Filter">
+			{/* Calm single-row status filter bar */}
+			<div className="flex flex-wrap items-center justify-between gap-3">
+				<div>
+					<h2 className="font-title text-xl font-bold tracking-tight text-foreground">
+						Handlungsbedarf & Frühwarnungen
+					</h2>
+					<p className="font-prose text-sm text-muted-foreground">
+						Direkte Hilfeanfragen stehen immer zuerst — öffne die Sitzung oder sende dem KI-Tutor einen Impuls.
+					</p>
+				</div>
+
+				<div
+					className="inline-flex flex-wrap items-center gap-1 rounded-full bg-card p-1"
+					role="group"
+					aria-label="Hinweis-Status filtern"
+				>
 					{(["open", "acknowledged", "resolved", "all"] as const).map((status) => {
 						const active = statusFilter === status;
 						return (
@@ -153,17 +148,19 @@ export function AlertAnalysisPanel({
 								aria-pressed={active}
 								onClick={() => setStatusFilter(status)}
 								className={[
-									"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
+									"inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs transition-colors",
 									active
-										? "border-foreground/40 bg-accent text-foreground font-medium"
-										: "border-transparent bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+										? "bg-background font-semibold text-foreground shadow-xs"
+										: "text-muted-foreground hover:text-foreground",
 								].join(" ")}
 							>
 								<span>{STATUS_LABELS[status]}</span>
 								<span
 									className={[
-										"rounded-full px-1.5 py-0.5 text-[10px] leading-none",
-										active ? "bg-background text-foreground" : "bg-card text-muted-foreground",
+										"rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold",
+										status === "open" && statusCounts.open > 0
+											? "bg-[#fff3f3] text-[#a62d2b]"
+											: "bg-card text-muted-foreground",
 									].join(" ")}
 								>
 									{statusCounts[status]}
@@ -172,62 +169,36 @@ export function AlertAnalysisPanel({
 						);
 					})}
 				</div>
-
-				<div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Schweregrad-Filter">
-					<span className="mr-1 font-ui text-xs text-muted-foreground">Priorität:</span>
-					{SEVERITY_FILTERS.map((opt) => {
-						const active = severityFilter === opt.value;
-						return (
-							<button
-								key={opt.value}
-								type="button"
-								aria-pressed={active}
-								onClick={() => setSeverityFilter(opt.value)}
-								className={[
-									"rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
-									active
-										? "border-foreground/40 bg-accent text-foreground font-medium"
-										: "border-border/60 bg-background/40 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-								].join(" ")}
-							>
-								{opt.label}
-							</button>
-						);
-					})}
-				</div>
 			</div>
 
-			{/* Alert cards */}
+			{/* Alert list or calm empty state */}
 			{filteredAlerts.length === 0 ? (
-				<div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-card/50 px-6 py-10 text-center">
-					<CheckCircle2 className="size-7 text-emerald-400" />
-					<p className="font-prose text-base font-medium text-foreground">
-						{statusFilter === "open" && severityFilter === "all"
-							? "Aktuell keine offenen Frühwarnungen."
-							: "Keine Warnungen für diesen Filter."}
+				<div className="flex flex-col items-center justify-center gap-2 rounded-3xl bg-card px-6 py-10 text-center">
+					<span className="flex size-10 items-center justify-center rounded-full bg-[#ecf7f4] text-[#1c6b53]">
+						<CheckCircle2 className="size-5" />
+					</span>
+					<p className="font-prose text-base font-semibold text-foreground">
+						{statusFilter === "open"
+							? "Aktuell keine offenen Hinweise"
+							: "Keine Hinweise in dieser Ansicht"}
 					</p>
-					<p className="font-prose text-sm text-muted-foreground">
+					<p className="max-w-md font-prose text-sm text-muted-foreground">
 						{statusFilter === "open" && statusCounts.all > 0
-							? "Wechsle auf „Gesehen“ oder „Alle“, um bearbeitete Hinweise einzusehen."
-							: "Alle beobachteten Lernsitzungen liegen innerhalb deiner Schwellenwerte."}
+							? "Alle aktuellen Hinweise sind bereits gesehen oder gelöst."
+							: "Alle laufenden Lernsitzungen liegen im ruhigen Bereich."}
 					</p>
 					{statusFilter !== "all" && statusCounts.all > 0 ? (
-						<Button
+						<button
 							type="button"
-							variant="outline"
-							size="sm"
-							className="mt-2 font-ui text-xs"
-							onClick={() => {
-								setStatusFilter("all");
-								setSeverityFilter("all");
-							}}
+							onClick={() => setStatusFilter("all")}
+							className="mt-1 inline-flex items-center rounded-full border border-border bg-background px-4 py-1.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent"
 						>
 							Alle {statusCounts.all} Hinweise anzeigen
-						</Button>
+						</button>
 					) : null}
 				</div>
 			) : (
-				<div className="space-y-4">
+				<div className="space-y-3">
 					{filteredAlerts.map((alert) => (
 						<AlertCard
 							key={alert.id}
@@ -272,13 +243,29 @@ function AlertCard({
 }: AlertCardProps) {
 	const sev = SEVERITY_META[alert.severity];
 	const isHelpRequest = isManualHelpAlert(alert);
+	const defaultSuggestedImpulse = useMemo(
+		() => alert.recommendations.find((r) => Boolean(r.suggestedImpulse))?.suggestedImpulse ?? "",
+		[alert.recommendations],
+	);
+
 	const [composerOpen, setComposerOpen] = useState(false);
-	const [impulseText, setImpulseText] = useState("");
+	const [impulseText, setImpulseText] = useState(defaultSuggestedImpulse);
 	const [impulseFeedback, setImpulseFeedback] = useState<string | null>(null);
-	const [noteOpen, setNoteOpen] = useState(Boolean(alert.teacherNote));
+	const [detailsOpen, setDetailsOpen] = useState(false);
 	const [noteDraft, setNoteDraft] = useState(alert.teacherNote ?? "");
 	const [noteSaved, setNoteSaved] = useState(false);
 	const [busyAction, setBusyAction] = useState<string | null>(null);
+
+	const handleToggleComposer = () => {
+		setComposerOpen((prev) => {
+			const next = !prev;
+			if (next && !impulseText.trim() && defaultSuggestedImpulse) {
+				setImpulseText(defaultSuggestedImpulse);
+			}
+			return next;
+		});
+		setImpulseFeedback(null);
+	};
 
 	const handleLoadSuggestedImpulse = (suggested: string) => {
 		setImpulseText(suggested);
@@ -292,12 +279,15 @@ function AlertCard({
 		setBusyAction("impulse");
 		setImpulseFeedback(null);
 		try {
-			await onUpdateAlert(alert.id, {
+			const ok = await onUpdateAlert(alert.id, {
 				status: "acknowledged",
 				sendImpulse: trimmed,
 			});
-			setImpulseText("");
-			setImpulseFeedback("Impuls gesendet — der KI-Tutor passt sich im nächsten Zug automatisch an.");
+			if (ok) {
+				setImpulseText("");
+				setComposerOpen(false);
+				setImpulseFeedback("Impuls gesendet — der KI-Tutor greift ihn im nächsten Zug auf.");
+			}
 		} finally {
 			setBusyAction(null);
 		}
@@ -324,27 +314,35 @@ function AlertCard({
 		}
 	};
 
+	const hasDetails =
+		alert.evidence.length > 0 ||
+		alert.recommendations.length > 0 ||
+		Boolean(alert.teacherNote);
+
 	return (
 		<article
 			data-testid={`teacher-alert-${alert.id}`}
 			className={[
-				"relative overflow-hidden rounded-lg border bg-card shadow-xs",
+				"relative overflow-hidden rounded-2xl border bg-background shadow-xs transition-shadow hover:shadow-sm",
 				isHelpRequest && alert.status === "open"
-					? "border-rose-500/60 ring-1 ring-rose-500/35"
+					? "border-[#e4706e] ring-1 ring-[#e4706e]/25"
 					: "border-border",
 			].join(" ")}
 		>
-			{/* Left severity accent bar */}
-			<div className={`absolute inset-y-0 left-0 w-1 ${sev.bar}`} aria-hidden="true" />
+			{/* Calm vertical accent bar */}
+			<div
+				className={`absolute inset-y-0 left-0 w-1.5 ${isHelpRequest ? "bg-[#e4706e]" : sev.bar}`}
+				aria-hidden="true"
+			/>
 
-			<div className="space-y-4 p-4 pl-5">
+			<div className="space-y-3.5 p-5 pl-6">
 				{/* Top metadata row */}
-				<div className="flex flex-wrap items-start justify-between gap-3">
+				<div className="flex flex-wrap items-center justify-between gap-2">
 					<div className="flex flex-wrap items-center gap-2">
 						{isHelpRequest ? (
 							<span
 								data-testid={`help-request-badge-${alert.id}`}
-								className="inline-flex items-center gap-1 rounded-full border border-rose-500/60 bg-rose-500/20 px-2.5 py-0.5 font-ui text-[11px] font-bold tracking-wide text-rose-300"
+								className="inline-flex items-center gap-1 rounded-full border border-[#e4706e]/50 bg-[#fff3f3] px-2.5 py-0.5 font-ui text-[11px] font-bold tracking-wide text-[#a62d2b]"
 							>
 								<Hand className="size-3" />
 								SOFORTIGE HILFEANFRAGE
@@ -359,7 +357,7 @@ function AlertCard({
 						</span>
 
 						{alert.status !== "open" ? (
-							<span className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 font-ui text-xs text-muted-foreground">
+							<span className="inline-flex items-center rounded-full border border-border bg-card px-2.5 py-0.5 font-ui text-xs text-muted-foreground">
 								{STATUS_LABELS[alert.status]}
 							</span>
 						) : null}
@@ -367,12 +365,12 @@ function AlertCard({
 						<button
 							type="button"
 							onClick={() => onInspectStudent(alert.studentId)}
-							className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-prose text-base font-semibold text-foreground transition-colors hover:bg-accent"
+							className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 font-prose text-base font-semibold text-foreground transition-colors hover:bg-card"
 						>
 							<span
-								className="inline-flex size-5 items-center justify-center rounded-full font-ui text-[10px] font-semibold text-white"
+								className="inline-flex size-6 items-center justify-center rounded-full font-ui text-[10px] font-bold text-white"
 								style={{
-									backgroundColor: `hsl(${student?.avatarHue ?? 210} 62% 42%)`,
+									backgroundColor: `hsl(${student?.avatarHue ?? 200} 55% 42%)`,
 								}}
 							>
 								{student?.initials ?? "?"}
@@ -380,283 +378,293 @@ function AlertCard({
 							<span>{student?.name ?? alert.studentId}</span>
 						</button>
 
-						<span className="text-muted-foreground/50">·</span>
+						<span className="text-muted-foreground/40">·</span>
 
-						<span className="inline-flex items-center gap-1.5 font-ui text-xs text-muted-foreground">
+						<span className="inline-flex items-center gap-1.5 font-prose text-sm text-muted-foreground">
 							<span
 								className="size-2 shrink-0 rounded-full"
 								style={{
-									backgroundColor: `hsl(${subject?.hue ?? 215} 70% 55%)`,
+									backgroundColor: `hsl(${subject?.hue ?? 200} 58% 46%)`,
 								}}
 							/>
-							{subject ? <span className="text-foreground/80">{subject.name}</span> : null}
+							{subject ? <span className="font-medium text-foreground/80">{subject.name}</span> : null}
 							{subject && topic ? <span>/</span> : null}
-							<span className="font-prose text-sm text-foreground">
+							<span className="font-medium text-foreground">
 								{topic?.title ?? alert.topicId}
 							</span>
 						</span>
 
 						{alert.stuckNodeTitle ? (
-							<span className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 font-ui text-xs text-foreground">
-								<Target className="size-3 text-muted-foreground" />
-								Knoten: {alert.stuckNodeTitle}
+							<span className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2.5 py-0.5 font-ui text-[11px] text-foreground">
+								<Target className="size-3 text-[#ed9a62]" />
+								{alert.stuckNodeTitle}
 							</span>
 						) : null}
 					</div>
 
-					{/* Risk score meter + relative timestamp */}
-					<div className="flex items-center gap-3">
-						<div className="flex items-center gap-2">
-							<span className="font-ui text-xs text-muted-foreground">Risiko-Score</span>
-							<div className="h-1.5 w-20 overflow-hidden rounded-full bg-background">
-								<div
-									className={`h-full rounded-full ${sev.meter}`}
-									style={{ width: `${Math.max(4, Math.min(100, alert.riskScore))}%` }}
-								/>
-							</div>
-							<span className="font-ui text-xs font-semibold text-foreground">
-								{alert.riskScore}/100
-							</span>
-						</div>
-						<span className="font-ui text-xs text-muted-foreground">{relativeTime}</span>
+					<div className="flex items-center gap-2.5 font-ui text-xs text-muted-foreground">
+						<span className="rounded-full bg-card px-2 py-0.5 font-medium text-foreground">
+							Risiko {alert.riskScore}/100
+						</span>
+						<span>{relativeTime}</span>
 					</div>
 				</div>
 
-				{/* Diagnose-Zusammenfassung */}
-				<div>
-					<p className="font-prose text-base font-medium leading-snug text-foreground">
+				{/* Concise diagnosis + root cause */}
+				<div className="space-y-2">
+					<p className="font-prose text-base font-semibold leading-snug text-foreground">
 						{alert.summary}
 					</p>
-				</div>
-
-				{/* Erkannte Muster (Evidence chips) */}
-				{alert.evidence.length > 0 ? (
-					<div className="space-y-1.5">
-						<h4 className="font-ui text-xs uppercase tracking-wider text-muted-foreground">
-							Erkannte Muster
-						</h4>
-						<div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-							{alert.evidence.map((ev, idx) => (
-								<div
-									key={`${ev.kind}-${idx}`}
-									className="rounded-md border border-border/80 bg-background/70 px-3 py-2"
-								>
-									<div className="flex items-center justify-between gap-2">
-										<span className="font-ui text-xs font-medium text-foreground">
-											{ev.label}
-										</span>
-										<span className="rounded bg-card px-1.5 py-0.5 font-ui text-xs font-semibold text-foreground">
-											{ev.value}
-										</span>
-									</div>
-									{ev.detail ? (
-										<p className="mt-1 font-prose text-sm leading-snug text-muted-foreground">
-											{ev.detail}
-										</p>
-									) : null}
-								</div>
-							))}
-						</div>
-					</div>
-				) : null}
-
-				{/* Ursachenanalyse (Root Cause) */}
-				{alert.rootCauseAnalysis ? (
-					<div className="rounded-md border border-border bg-background/90 p-3">
-						<div className="mb-1 flex items-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wider text-muted-foreground">
-							<Lightbulb className="size-3.5 text-amber-400" />
-							Ursachenanalyse
-						</div>
-						<p className="font-prose text-sm leading-relaxed text-foreground/95">
-							{alert.rootCauseAnalysis}
-						</p>
-					</div>
-				) : null}
-
-				{/* Handlungsempfehlungen & Direkte Steuerung */}
-				<div className="space-y-3 rounded-md border border-border/70 bg-background/40 p-3">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<span className="inline-flex items-center gap-1.5 font-ui text-xs font-medium uppercase tracking-wider text-muted-foreground">
-							<Sparkles className="size-3.5 text-foreground/80" />
-							Handlungsempfehlungen & Direkte Steuerung
-						</span>
-						<Button
-							type="button"
-							variant="ghost"
-							size="xs"
-							className="font-ui text-xs text-muted-foreground hover:text-foreground"
-							onClick={() => setComposerOpen((prev) => !prev)}
-						>
-							<MessageSquareText className="size-3" />
-							{composerOpen ? "Impuls-Feld schließen" : "Tutor im Hintergrund steuern"}
-						</Button>
-					</div>
-
-					{alert.recommendations.length > 0 ? (
-						<div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-							{alert.recommendations.map((rec) => (
-								<div
-									key={rec.id}
-									className="flex items-start justify-between gap-2 rounded-md border border-border/70 bg-card px-3 py-2"
-								>
-									<div className="min-w-0">
-										<p className="font-prose text-sm font-semibold text-foreground">
-											{rec.label}
-										</p>
-										<p className="mt-0.5 font-prose text-xs leading-snug text-muted-foreground">
-											{rec.description}
-										</p>
-									</div>
-									{rec.suggestedImpulse ? (
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											className="shrink-0 font-ui text-xs"
-											onClick={() => handleLoadSuggestedImpulse(rec.suggestedImpulse!)}
-										>
-											Übernehmen
-										</Button>
-									) : null}
-								</div>
-							))}
-						</div>
-					) : null}
-
-					{/* Inline Tutor-Steuerung Composer */}
-					{composerOpen ? (
-						<div className="space-y-2 rounded-md border border-border bg-card p-3">
-							<label
-								htmlFor={`impulse-${alert.id}`}
-								className="block font-ui text-xs font-medium text-foreground"
-							>
-								Tutor im Hintergrund steuern (vertraulicher Impuls für den nächsten Zug)
-							</label>
-							<Textarea
-								id={`impulse-${alert.id}`}
-								value={impulseText}
-								onChange={(e) => setImpulseText(e.target.value)}
-								rows={3}
-								placeholder="z. B. Geh einen Schritt zurück, zeige ein einfaches Alltagsbeispiel und stelle eine kleine Zwischenfrage…"
-								className="bg-background font-prose text-sm"
-							/>
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<span className="font-prose text-xs text-muted-foreground">
-									Für die Schülerin / den Schüler unsichtbar — lenkt die nächste Antwort des KI-Tutors.
-								</span>
-								<Button
-									type="button"
-									size="sm"
-									disabled={!impulseText.trim() || busyAction === "impulse"}
-									onClick={handleSendImpulse}
-									className="font-ui text-xs"
-								>
-									<Send className="size-3.5" />
-									{busyAction === "impulse" ? "Sende…" : "Impuls an KI-Tutor senden"}
-								</Button>
-							</div>
-						</div>
-					) : null}
-
-					{impulseFeedback ? (
-						<div className="flex items-center gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 font-prose text-xs text-emerald-400">
-							<Check className="size-3.5 shrink-0" />
-							<span>{impulseFeedback}</span>
+					{alert.rootCauseAnalysis ? (
+						<div className="flex items-start gap-2 rounded-xl bg-card px-3.5 py-2.5">
+							<Lightbulb className="mt-0.5 size-4 shrink-0 text-[#ed9a62]" />
+							<p className="font-prose text-sm leading-relaxed text-foreground/90">
+								{alert.rootCauseAnalysis}
+							</p>
 						</div>
 					) : null}
 				</div>
 
-				{/* Footer action bar */}
-				<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+				{impulseFeedback ? (
+					<div className="flex items-center gap-2 rounded-xl border border-[#52b89a]/40 bg-[#ecf7f4] px-3.5 py-2 font-prose text-xs font-medium text-[#1c6b53]">
+						<Check className="size-3.5 shrink-0" />
+						<span>{impulseFeedback}</span>
+					</div>
+				) : null}
+
+				{/* 2 clear primary actions + quiet resolve icon + Details disclosure */}
+				<div className="flex flex-wrap items-center justify-between gap-2 pt-1">
 					<div className="flex flex-wrap items-center gap-2">
-						<Button asChild variant="outline" size="sm" className="font-ui text-xs">
-							<Link href={`/chat/${alert.chatId}`}>
-								<ExternalLink className="size-3.5" />
-								Sitzung ansehen
-							</Link>
-						</Button>
+						<Link
+							href={`/chat/${alert.chatId}`}
+							className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-2 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
+						>
+							<span>Sitzung öffnen</span>
+							<ArrowRight className="size-3.5" />
+						</Link>
 
-						{alert.status === "open" ? (
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								disabled={busyAction !== null}
-								onClick={() => handleStatusChange("acknowledged")}
-								className="font-ui text-xs"
-							>
-								<Eye className="size-3.5" />
-								Als gesehen
-							</Button>
-						) : null}
+						<button
+							type="button"
+							onClick={handleToggleComposer}
+							className={[
+								"inline-flex items-center gap-1.5 rounded-full border px-4 py-2 font-ui text-xs font-medium transition-colors",
+								composerOpen
+									? "border-[#297679] bg-[#ecffff] text-[#1f5c5f]"
+									: "border-border bg-card text-foreground hover:bg-accent",
+							].join(" ")}
+						>
+							<MessageSquareText className="size-3.5" />
+							<span>Tutor-Impuls</span>
+						</button>
 
 						{alert.status !== "resolved" ? (
-							<Button
+							<button
 								type="button"
-								variant="ghost"
-								size="sm"
 								disabled={busyAction !== null}
 								onClick={() => handleStatusChange("resolved")}
-								className="font-ui text-xs text-emerald-400 hover:text-emerald-300"
+								title="Als gelöst markieren"
+								aria-label="Als gelöst markieren"
+								className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:border-[#52b89a] hover:bg-[#ecf7f4] hover:text-[#1c6b53] disabled:opacity-50"
 							>
-								<CheckCircle2 className="size-3.5" />
-								Als gelöst
-							</Button>
+								<Check className="size-4" />
+							</button>
 						) : (
-							<Button
+							<button
 								type="button"
-								variant="ghost"
-								size="sm"
 								disabled={busyAction !== null}
 								onClick={() => handleStatusChange("open")}
-								className="font-ui text-xs"
+								title="Hinweis wieder öffnen"
+								aria-label="Hinweis wieder öffnen"
+								className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-card hover:text-foreground disabled:opacity-50"
 							>
 								<RotateCcw className="size-3.5" />
-								Wieder öffnen
-							</Button>
+							</button>
 						)}
 					</div>
 
-					<Button
+					<button
 						type="button"
-						variant="ghost"
-						size="sm"
-						onClick={() => setNoteOpen((prev) => !prev)}
-						className="font-ui text-xs text-muted-foreground hover:text-foreground"
+						onClick={() => setDetailsOpen((prev) => !prev)}
+						aria-expanded={detailsOpen}
+						className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 font-ui text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
 					>
-						<StickyNote className="size-3.5" />
-						Lehrkraft-Notiz
-						{alert.teacherNote ? (
-							<span className="size-1.5 rounded-full bg-amber-400" aria-label="Notiz vorhanden" />
+						<span>Details & Analyse</span>
+						{hasDetails && alert.teacherNote ? (
+							<span
+								className="size-1.5 rounded-full bg-[#ed9a62]"
+								aria-label="Lehrkraft-Notiz vorhanden"
+							/>
 						) : null}
-						{noteOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-					</Button>
+						{detailsOpen ? (
+							<ChevronUp className="size-3.5" />
+						) : (
+							<ChevronDown className="size-3.5" />
+						)}
+					</button>
 				</div>
 
-				{/* Collapsible Lehrkraft-Notiz */}
-				{noteOpen ? (
-					<div className="space-y-2 rounded-md border border-border/70 bg-background/60 p-3">
+				{/* Inline Tutor-Impuls Composer */}
+				{composerOpen ? (
+					<div className="space-y-2.5 rounded-2xl border border-[#3cb7ba]/40 bg-[#ecffff]/50 p-4">
+						<label
+							htmlFor={`impulse-${alert.id}`}
+							className="block font-ui text-xs font-semibold text-[#1f5c5f]"
+						>
+							Vertraulicher Impuls an den KI-Tutor
+						</label>
 						<Textarea
-							value={noteDraft}
-							onChange={(e) => setNoteDraft(e.target.value)}
-							rows={2}
-							placeholder="Interne Notiz zur Beobachtung oder zum Gespräch festhalten…"
-							className="bg-card font-prose text-sm"
+							id={`impulse-${alert.id}`}
+							value={impulseText}
+							onChange={(e) => setImpulseText(e.target.value)}
+							rows={3}
+							placeholder="z. B. Geh einen Schritt zurück, zeige ein konkretes Beispiel und stelle eine kleine Zwischenfrage…"
+							className="rounded-xl bg-background font-prose text-sm"
 						/>
-						<div className="flex items-center justify-end gap-2">
-							{noteSaved ? (
-								<span className="font-ui text-xs text-emerald-400">Notiz gespeichert</span>
-							) : null}
-							<Button
-								type="button"
-								variant="outline"
-								size="xs"
-								disabled={busyAction === "note"}
-								onClick={handleSaveNote}
-								className="font-ui text-xs"
-							>
-								{busyAction === "note" ? "Speichere…" : "Notiz speichern"}
-							</Button>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<span className="font-prose text-xs text-muted-foreground">
+								Unsichtbar für die Schülerin / den Schüler — lenkt den nächsten Schritt des KI-Tutors.
+							</span>
+							<div className="flex items-center gap-2">
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									onClick={() => setComposerOpen(false)}
+									className="rounded-full font-ui text-xs"
+								>
+									Abbrechen
+								</Button>
+								<button
+									type="button"
+									disabled={!impulseText.trim() || busyAction === "impulse"}
+									onClick={handleSendImpulse}
+									className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-1.5 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f] disabled:opacity-50"
+								>
+									<Send className="size-3.5" />
+									{busyAction === "impulse" ? "Sende…" : "Impuls senden"}
+								</button>
+							</div>
+						</div>
+					</div>
+				) : null}
+
+				{/* Expandable Details & Analyse */}
+				{detailsOpen ? (
+					<div className="space-y-4 rounded-2xl border border-border bg-card/70 p-4">
+						{/* Evidence chips */}
+						{alert.evidence.length > 0 ? (
+							<div className="space-y-2">
+								<h4 className="font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									Erkannte Signale ({alert.evidence.length})
+								</h4>
+								<div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+									{alert.evidence.map((ev, idx) => (
+										<div
+											key={`${ev.kind}-${idx}`}
+											className="rounded-xl border border-border bg-background px-3 py-2.5"
+										>
+											<div className="flex items-center justify-between gap-2">
+												<span className="font-ui text-xs font-medium text-foreground">
+													{ev.label}
+												</span>
+												<span className="rounded-full bg-card px-2 py-0.5 font-ui text-[11px] font-semibold text-foreground">
+													{ev.value}
+												</span>
+											</div>
+											{ev.detail ? (
+												<p className="mt-1 font-prose text-xs leading-snug text-muted-foreground">
+													{ev.detail}
+												</p>
+											) : null}
+										</div>
+									))}
+								</div>
+							</div>
+						) : null}
+
+						{/* Recommendations */}
+						{alert.recommendations.length > 0 ? (
+							<div className="space-y-2">
+								<h4 className="flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+									<Sparkles className="size-3.5 text-[#297679]" />
+									Empfohlene Schritte
+								</h4>
+								<div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+									{alert.recommendations.map((rec) => (
+										<div
+											key={rec.id}
+											className="flex items-start justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2.5"
+										>
+											<div className="min-w-0">
+												<p className="font-prose text-sm font-semibold text-foreground">
+													{rec.label}
+												</p>
+												<p className="mt-0.5 font-prose text-xs leading-snug text-muted-foreground">
+													{rec.description}
+												</p>
+											</div>
+											{rec.suggestedImpulse ? (
+												<button
+													type="button"
+													onClick={() => handleLoadSuggestedImpulse(rec.suggestedImpulse!)}
+													className="shrink-0 rounded-full border border-[#3cb7ba]/45 bg-[#ecffff] px-2.5 py-1 font-ui text-[11px] font-medium text-[#1f5c5f] transition-colors hover:bg-[#3cb7ba]/20"
+												>
+													Übernehmen
+												</button>
+											) : null}
+										</div>
+									))}
+								</div>
+							</div>
+						) : null}
+
+						{/* Lehrkraft-Notiz + Status controls */}
+						<div className="space-y-2 border-t border-border/70 pt-3">
+							<div className="flex items-center justify-between gap-2">
+								<label
+									htmlFor={`note-${alert.id}`}
+									className="inline-flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+								>
+									<StickyNote className="size-3.5" />
+									Lehrkraft-Notiz
+								</label>
+								{alert.status === "open" ? (
+									<button
+										type="button"
+										disabled={busyAction !== null}
+										onClick={() => handleStatusChange("acknowledged")}
+										className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-ui text-xs text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+									>
+										<Eye className="size-3" />
+										Als gesehen markieren
+									</button>
+								) : null}
+							</div>
+							<Textarea
+								id={`note-${alert.id}`}
+								value={noteDraft}
+								onChange={(e) => setNoteDraft(e.target.value)}
+								rows={2}
+								placeholder="Interne Beobachtung oder Gesprächsnotiz festhalten…"
+								className="rounded-xl bg-background font-prose text-sm"
+							/>
+							<div className="flex items-center justify-end gap-2">
+								{noteSaved ? (
+									<span className="font-ui text-xs font-medium text-[#1c6b53]">
+										Notiz gespeichert
+									</span>
+								) : null}
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									disabled={busyAction === "note"}
+									onClick={handleSaveNote}
+									className="rounded-full font-ui text-xs"
+								>
+									{busyAction === "note" ? "Speichere…" : "Notiz speichern"}
+								</Button>
+							</div>
 						</div>
 					</div>
 				) : null}

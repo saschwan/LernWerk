@@ -4,13 +4,17 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
 	AlertTriangle,
+	ArrowRight,
 	Check,
+	CheckCircle2,
+	Circle,
 	Clock,
-	ExternalLink,
 	Flame,
 	Lock,
+	MessageSquare,
 	Send,
 	Sparkles,
+	Target,
 	Unlock,
 	X,
 } from "lucide-react";
@@ -18,12 +22,15 @@ import { useI18n } from "@/components/i18n";
 import type { SchoolContextValue } from "@/components/school-context";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type {
-	ClassOverview,
-	SchoolState,
-	SchoolStudent,
-	StudentTopicProgressStatus,
-	TopicDifficulty,
+import {
+	deriveMasteredGoalIds,
+	deriveTopicGoals,
+	resolveRequiredGoalsToPass,
+	type ClassOverview,
+	type SchoolState,
+	type SchoolStudent,
+	type StudentTopicProgressStatus,
+	type TopicDifficulty,
 } from "@/src/core";
 
 export interface StudentDetailDrawerProps {
@@ -38,29 +45,44 @@ export interface StudentDetailDrawerProps {
 const STATUS_BADGE: Record<StudentTopicProgressStatus, { label: string; className: string }> = {
 	completed: {
 		label: "Abgeschlossen",
-		className: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
+		className: "border-[#52b89a]/45 bg-[#ecf7f4] text-[#1c6b53]",
 	},
 	in_progress: {
-		label: "In Bearbeitung",
-		className: "border-sky-500/40 bg-sky-500/15 text-sky-400",
+		label: "In Arbeit",
+		className: "border-[#3cb7ba]/45 bg-[#ecffff] text-[#1f5c5f]",
 	},
 	struggling: {
-		label: "Unterstützung nötig",
-		className: "border-rose-500/40 bg-rose-500/15 text-rose-400",
+		label: "Hilfe nötig",
+		className: "border-[#e4706e]/45 bg-[#fff3f3] text-[#a62d2b]",
 	},
 	recommended: {
 		label: "Empfohlen",
-		className: "border-amber-500/35 bg-amber-500/12 text-amber-400",
+		className: "border-[#ed9a62]/45 bg-[#fff1e8] text-[#9a4d17]",
 	},
 	available: {
-		label: "Freigeschaltet",
-		className: "border-border bg-background text-foreground",
+		label: "Bereit",
+		className: "border-border bg-card text-foreground",
 	},
 	locked: {
 		label: "Gesperrt",
-		className: "border-border/60 bg-background/50 text-muted-foreground",
+		className: "border-border bg-card/60 text-muted-foreground",
 	},
 };
+
+function deriveLoginHint(name: string): string {
+	const first = name
+		.trim()
+		.split(/\s+/)[0]
+		?.toLowerCase()
+		.replace(/ä/g, "ae")
+		.replace(/ö/g, "oe")
+		.replace(/ü/g, "ue")
+		.replace(/ß/g, "ss")
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.replace(/[^a-z0-9]/g, "");
+	return first || "schueler";
+}
 
 export function StudentDetailDrawer({
 	student,
@@ -75,29 +97,29 @@ export function StudentDetailDrawer({
 	const [savingNote, setSavingNote] = useState(false);
 	const [noteSaved, setNoteSaved] = useState(false);
 
-	const orderedTopics = useMemo(
-		() => [...state.topics].sort((a, b) => a.order - b.order),
-		[state.topics],
-	);
+	const classTopics = useMemo(() => {
+		const cid = student?.classId;
+		return state.topics
+			.filter((t) => !cid || t.classId === cid)
+			.sort((a, b) => a.order - b.order);
+	}, [state.topics, student?.classId]);
+
 	const [impulseTopicId, setImpulseTopicId] = useState<string>(
-		() => orderedTopics[0]?.id ?? "",
+		() => classTopics[0]?.id ?? "",
 	);
 	const [impulseMessage, setImpulseMessage] = useState("");
 	const [sendingImpulse, setSendingImpulse] = useState(false);
 	const [impulseSent, setImpulseSent] = useState(false);
-	const [updatingTopicId, setUpdatingTopicId] = useState<string | null>(null);
+	const [updatingKey, setUpdatingKey] = useState<string | null>(null);
 
 	useEffect(() => {
 		if (!student) return;
 		setNoteDraft(student.teacherNote ?? "");
 		setNoteSaved(false);
 		setImpulseSent(false);
-		if (!impulseTopicId && orderedTopics[0]) {
-			setImpulseTopicId(orderedTopics[0].id);
-		}
-	}, [student, orderedTopics, impulseTopicId]);
+		setImpulseTopicId(classTopics[0]?.id ?? "");
+	}, [student, classTopics]);
 
-	// Close on Escape key
 	useEffect(() => {
 		if (!student) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -122,27 +144,104 @@ export function StudentDetailDrawer({
 	const summary = overview?.students.find((s) => s.studentId === student.id);
 	const topicMatrix = overview?.matrix[student.id] ?? {};
 
-	// Aggregate quiz accuracy & confidence across all topics for this student
-	const progressEntries = Object.values(topicMatrix);
-	const accuracyEntries = progressEntries.filter((p) => p.accuracy !== null);
-	const avgAccuracy =
-		accuracyEntries.length > 0
-			? Math.round(
-					(accuracyEntries.reduce((sum, p) => sum + (p.accuracy ?? 0), 0) /
-						accuracyEntries.length) *
-						100,
-				)
-			: null;
-	const confEntries = progressEntries.filter((p) => p.avgConfidence !== null);
-	const avgConfidence =
-		confEntries.length > 0
-			? (
-					confEntries.reduce((sum, p) => sum + (p.avgConfidence ?? 0), 0) /
-					confEntries.length
-				)
-					.toFixed(1)
-					.replace(".", ",")
-			: null;
+	// Compute per-topic goal mastery cleanly
+	const topicGoalStates = classTopics.map((topic) => {
+		const cell = topicMatrix[topic.id];
+		const goals = deriveTopicGoals(topic);
+		const required = resolveRequiredGoalsToPass(topic, goals);
+		const override = student.topicOverrides[topic.id];
+		const masteredGoalIds = cell
+			? deriveMasteredGoalIds({ topic, goals, progress: cell, override })
+			: (override?.completedGoalIds ?? []).filter((id) => goals.some((g) => g.id === id));
+		const manualGoalIds = new Set(override?.completedGoalIds ?? []);
+		return {
+			topic,
+			cell,
+			goals,
+			required,
+			masteredGoalIds,
+			masteredSet: new Set(masteredGoalIds),
+			manualGoalIds,
+			passed: masteredGoalIds.length >= required,
+		};
+	});
+
+	const goalStateByTopicId = new Map(topicGoalStates.map((entry) => [entry.topic.id, entry]));
+	const totalGoals = topicGoalStates.reduce((sum, e) => sum + e.goals.length, 0);
+	const totalMasteredGoals = topicGoalStates.reduce((sum, e) => sum + e.masteredGoalIds.length, 0);
+
+	// Collect EVERY individual learning thread for this student (deduplicated by chatId)
+	const openAlertCountByChat = new Map<string, number>();
+	for (const alert of state.alerts) {
+		if (alert.studentId === student.id && alert.status === "open") {
+			openAlertCountByChat.set(
+				alert.chatId,
+				(openAlertCountByChat.get(alert.chatId) ?? 0) + 1,
+			);
+		}
+	}
+
+	const threadMap = new Map<
+		string,
+		{
+			chatId: string;
+			topicId: string;
+			subjectId: string;
+			mode: "teach" | "practice";
+			startedAt: string | null;
+			percentComplete: number;
+			activeMinutes: number;
+			status: StudentTopicProgressStatus;
+			masteredCount: number;
+			totalGoalsCount: number;
+			openAlerts: number;
+		}
+	>();
+
+	for (const link of Object.values(state.sessionLinks)) {
+		if (link.studentId !== student.id) continue;
+		const cell = topicMatrix[link.topicId];
+		const gState = goalStateByTopicId.get(link.topicId);
+		const topic = topicById.get(link.topicId);
+		const fallbackGoals = topic ? deriveTopicGoals(topic) : [];
+		threadMap.set(link.chatId, {
+			chatId: link.chatId,
+			topicId: link.topicId,
+			subjectId: link.subjectId || topic?.subjectId || "",
+			mode: link.mode,
+			startedAt: link.startedAt,
+			percentComplete: cell?.percentComplete ?? 0,
+			activeMinutes: cell?.activeMinutes ?? 0,
+			status: cell?.status ?? "in_progress",
+			masteredCount: gState?.masteredGoalIds.length ?? 0,
+			totalGoalsCount: gState?.goals.length ?? fallbackGoals.length,
+			openAlerts: openAlertCountByChat.get(link.chatId) ?? 0,
+		});
+	}
+
+	for (const [topicId, cell] of Object.entries(topicMatrix)) {
+		if (!cell.chatId || threadMap.has(cell.chatId)) continue;
+		const gState = goalStateByTopicId.get(topicId);
+		const topic = topicById.get(topicId);
+		threadMap.set(cell.chatId, {
+			chatId: cell.chatId,
+			topicId,
+			subjectId: topic?.subjectId ?? "",
+			mode: "teach",
+			startedAt: cell.lastActivityAt,
+			percentComplete: cell.percentComplete,
+			activeMinutes: cell.activeMinutes,
+			status: cell.status,
+			masteredCount: gState?.masteredGoalIds.length ?? 0,
+			totalGoalsCount: gState?.goals.length ?? 0,
+			openAlerts: openAlertCountByChat.get(cell.chatId) ?? cell.openAlertCount,
+		});
+	}
+
+	const studentThreads = [...threadMap.values()].sort((a, b) => {
+		if (b.openAlerts !== a.openAlerts) return b.openAlerts - a.openAlerts;
+		return (b.startedAt ?? "").localeCompare(a.startedAt ?? "");
+	});
 
 	const sortedImpulses = [...student.impulses].sort((a, b) =>
 		b.createdAt.localeCompare(a.createdAt),
@@ -162,7 +261,7 @@ export function StudentDetailDrawer({
 
 	const handleSendImpulse = async (event: React.FormEvent) => {
 		event.preventDefault();
-		const targetTopic = impulseTopicId || orderedTopics[0]?.id;
+		const targetTopic = impulseTopicId || classTopics[0]?.id;
 		const trimmed = impulseMessage.trim();
 		if (!targetTopic || !trimmed) return;
 		setSendingImpulse(true);
@@ -177,8 +276,32 @@ export function StudentDetailDrawer({
 		}
 	};
 
+	const handleToggleGoal = async (topicId: string, goalId: string, currentlyChecked: boolean) => {
+		const key = `${topicId}:${goalId}`;
+		setUpdatingKey(key);
+		try {
+			const existing = student.topicOverrides[topicId] ?? {};
+			const current = new Set(existing.completedGoalIds ?? []);
+			if (currentlyChecked) {
+				current.delete(goalId);
+			} else {
+				current.add(goalId);
+			}
+			await onUpdateStudent(student.id, {
+				topicOverrides: {
+					[topicId]: {
+						...existing,
+						completedGoalIds: [...current],
+					},
+				},
+			});
+		} finally {
+			setUpdatingKey(null);
+		}
+	};
+
 	const handleToggleUnlock = async (topicId: string, currentlyUnlocked: boolean) => {
-		setUpdatingTopicId(topicId);
+		setUpdatingKey(`unlock:${topicId}`);
 		try {
 			const existing = student.topicOverrides[topicId] ?? {};
 			await onUpdateStudent(student.id, {
@@ -190,12 +313,12 @@ export function StudentDetailDrawer({
 				},
 			});
 		} finally {
-			setUpdatingTopicId(null);
+			setUpdatingKey(null);
 		}
 	};
 
 	const handleDifficultyOverride = async (topicId: string, rawValue: string) => {
-		setUpdatingTopicId(topicId);
+		setUpdatingKey(`diff:${topicId}`);
 		try {
 			const existing = student.topicOverrides[topicId] ?? {};
 			const nextOverride = { ...existing };
@@ -210,13 +333,13 @@ export function StudentDetailDrawer({
 				},
 			});
 		} finally {
-			setUpdatingTopicId(null);
+			setUpdatingKey(null);
 		}
 	};
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-[1px]"
+			className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[2px]"
 			role="dialog"
 			aria-modal="true"
 			aria-label={`Lernprofil ${student.name}`}
@@ -225,58 +348,59 @@ export function StudentDetailDrawer({
 			}}
 		>
 			<div className="flex h-full w-full max-w-2xl flex-col border-l border-border bg-background shadow-2xl">
-				{/* Drawer header */}
-				<div className="flex items-start justify-between gap-4 border-b border-border bg-card px-5 py-4">
-					<div className="flex items-center gap-3.5 min-w-0">
+				{/* Header */}
+				<div className="flex items-start justify-between gap-4 border-b border-border bg-card px-6 py-5">
+					<div className="flex min-w-0 items-center gap-3.5">
 						<div
 							className="flex size-12 shrink-0 items-center justify-center rounded-full font-ui text-base font-bold text-white"
-							style={{ backgroundColor: `hsl(${student.avatarHue} 62% 42%)` }}
+							style={{ backgroundColor: `hsl(${student.avatarHue} 55% 42%)` }}
 						>
 							{student.initials}
 						</div>
 						<div className="min-w-0">
-							<h2 className="truncate font-title text-2xl tracking-tight text-foreground">
+							<h2 className="truncate font-title text-2xl font-bold tracking-tight text-foreground">
 								{student.name}
 							</h2>
 							<div className="mt-0.5 flex flex-wrap items-center gap-2 font-ui text-xs text-muted-foreground">
-								{schoolClass ? <span>{schoolClass.name}</span> : null}
+								{schoolClass ? <span className="font-medium text-foreground/80">{schoolClass.name}</span> : null}
 								<span>·</span>
-								<span className="inline-flex items-center gap-1 text-amber-400">
-									<Flame className="size-3.5" />
-									{student.streakDays} Tage Serie
+								<span>Login: {deriveLoginHint(student.name)} / 1234</span>
+								<span>·</span>
+								<span className="inline-flex items-center gap-1 text-[#9a4d17]">
+									<Flame className="size-3.5 text-[#ed9a62]" />
+									{student.streakDays}d
 								</span>
 								<span>·</span>
 								<span className="inline-flex items-center gap-1">
 									<Clock className="size-3.5" />
-									{summary?.activeMinutes ?? 0} / {student.weeklyGoalMinutes} Min. Wochenziel
+									{summary?.activeMinutes ?? 0} / {student.weeklyGoalMinutes} Min.
 								</span>
 							</div>
 						</div>
 					</div>
 
-					<Button
+					<button
 						type="button"
-						variant="ghost"
-						size="icon-sm"
 						onClick={onClose}
 						aria-label="Schließen"
+						className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
 						<X className="size-4" />
-					</Button>
+					</button>
 				</div>
 
 				{/* Scrollable content */}
-				<div className="flex-1 space-y-5 overflow-y-auto p-5">
-					{/* Summary stat row */}
-					<div className="grid grid-cols-3 gap-3">
-						<div className="rounded-lg border border-border bg-card p-3">
-							<p className="font-ui text-xs text-muted-foreground">Gesamtfortschritt</p>
-							<p className="mt-1 font-ui text-xl font-semibold text-foreground">
+				<div className="flex-1 space-y-6 overflow-y-auto p-6">
+					{/* 3 calm summary numbers */}
+					<div className="grid grid-cols-3 gap-3 rounded-3xl bg-card p-4">
+						<div className="rounded-2xl border border-border bg-background p-3.5">
+							<p className="font-ui text-[11px] text-muted-foreground">Fortschritt</p>
+							<p className="mt-1 font-title text-2xl font-bold text-foreground">
 								{summary?.averageProgressPercent ?? 0} %
 							</p>
-							<div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-background">
+							<div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card">
 								<div
-									className="h-full rounded-full bg-emerald-500"
+									className="h-full rounded-full bg-[#52b89a]"
 									style={{
 										width: `${Math.min(100, summary?.averageProgressPercent ?? 0)}%`,
 									}}
@@ -284,37 +408,382 @@ export function StudentDetailDrawer({
 							</div>
 						</div>
 
-						<div className="rounded-lg border border-border bg-card p-3">
-							<p className="font-ui text-xs text-muted-foreground">Ø Quiz-Genauigkeit</p>
-							<p className="mt-1 font-ui text-xl font-semibold text-foreground">
-								{avgAccuracy !== null ? `${avgAccuracy} %` : "—"}
+						<div className="rounded-2xl border border-border bg-background p-3.5">
+							<p className="font-ui text-[11px] text-muted-foreground">Lernziele</p>
+							<p className="mt-1 font-title text-2xl font-bold text-foreground">
+								{totalMasteredGoals} / {totalGoals}
 							</p>
-							<p className="mt-1 font-ui text-[11px] text-muted-foreground">
-								{summary?.completedTopics ?? 0} abgeschlossen
+							<p className="mt-1 font-ui text-[11px] text-[#1c6b53]">
+								{topicGoalStates.filter((t) => t.passed).length} Themen bestanden
 							</p>
 						</div>
 
-						<div className="rounded-lg border border-border bg-card p-3">
-							<p className="font-ui text-xs text-muted-foreground">Ø Sicherheit (1–5)</p>
-							<p className="mt-1 font-ui text-xl font-semibold text-foreground">
-								{avgConfidence !== null ? `${avgConfidence} / 5` : "—"}
+						<div className="rounded-2xl border border-border bg-background p-3.5">
+							<p className="font-ui text-[11px] text-muted-foreground">Hinweise</p>
+							<p
+								className={`mt-1 font-title text-2xl font-bold ${
+									(summary?.openAlertCount ?? 0) > 0
+										? "text-[#a62d2b]"
+										: "text-[#1c6b53]"
+								}`}
+							>
+								{summary?.openAlertCount ?? 0}
 							</p>
 							<p className="mt-1 font-ui text-[11px] text-muted-foreground">
-								{summary?.openAlertCount
-									? `${summary.openAlertCount} offene Hinweise`
-									: "Keine offenen Hinweise"}
+								{studentThreads.length}{" "}
+								{studentThreads.length === 1 ? "Lern-Thread" : "Lern-Threads"}
 							</p>
 						</div>
 					</div>
 
-					{/* Lehrkraft-Notiz zum Lernprofil */}
-					<section className="space-y-2 rounded-lg border border-border bg-card p-4">
+					{/* Prominent: Individuelle Lern-Threads */}
+					<section className="space-y-3 rounded-3xl bg-card p-5">
+						<div className="flex items-center justify-between gap-2">
+							<h3 className="flex items-center gap-2 font-title text-lg font-bold text-foreground">
+								<MessageSquare className="size-4 text-[#297679]" />
+								Individuelle Lern-Threads
+							</h3>
+							<span className="rounded-full bg-background px-2.5 py-0.5 font-ui text-xs font-medium text-muted-foreground">
+								{studentThreads.length}
+							</span>
+						</div>
+
+						{studentThreads.length === 0 ? (
+							<div className="rounded-2xl border border-dashed border-border bg-background/70 px-4 py-6 text-center">
+								<p className="font-prose text-sm text-muted-foreground">
+									{student.name} hat noch keine Lernsitzung gestartet.
+								</p>
+							</div>
+						) : (
+							<div className="space-y-2.5">
+								{studentThreads.map((thread) => {
+									const topic = topicById.get(thread.topicId);
+									const subject = subjectById.get(thread.subjectId);
+									return (
+										<div
+											key={thread.chatId}
+											className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-background p-4 shadow-xs"
+										>
+											<div className="min-w-0 flex-1 space-y-1.5">
+												<div className="flex flex-wrap items-center gap-2">
+													<span
+														className="size-2.5 shrink-0 rounded-full"
+														style={{
+															backgroundColor: `hsl(${subject?.hue ?? 200} 58% 46%)`,
+														}}
+													/>
+													<span className="truncate font-prose text-sm font-semibold text-foreground">
+														{topic?.title ?? thread.topicId}
+													</span>
+													<span className="rounded-full bg-card px-2 py-0.5 font-ui text-[10px] text-muted-foreground">
+														{thread.mode === "practice" ? "Übung" : "Lektion"}
+													</span>
+													{thread.openAlerts > 0 ? (
+														<span className="inline-flex items-center gap-1 rounded-full border border-[#e4706e]/40 bg-[#fff3f3] px-2 py-0.5 font-ui text-[10px] font-semibold text-[#a62d2b]">
+															<AlertTriangle className="size-2.5" />
+															{thread.openAlerts}
+														</span>
+													) : null}
+												</div>
+
+												<div className="flex flex-wrap items-center gap-3 pl-4.5 font-ui text-xs text-muted-foreground">
+													<span className="font-medium text-foreground">
+														{thread.percentComplete} %
+													</span>
+													<span>·</span>
+													<span className="inline-flex items-center gap-1 text-[#1c6b53]">
+														<Target className="size-3" />
+														{thread.masteredCount}/{thread.totalGoalsCount} Ziele
+													</span>
+													{thread.activeMinutes > 0 ? (
+														<>
+															<span>·</span>
+															<span>{thread.activeMinutes} Min.</span>
+														</>
+													) : null}
+												</div>
+											</div>
+
+											<Link
+												href={`/chat/${thread.chatId}`}
+												className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#297679] px-4 py-2 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
+											>
+												<span>Thread öffnen</span>
+												<ArrowRight className="size-3.5" />
+											</Link>
+										</div>
+									);
+								})}
+							</div>
+						)}
+					</section>
+
+					{/* Lernziele (Abhaken / Sign-Off) & Differenzierung */}
+					<section className="space-y-3">
+						<div>
+							<h3 className="font-title text-lg font-bold text-foreground">
+								Lernziele & Individuelle Steuerung
+							</h3>
+							<p className="font-prose text-xs text-muted-foreground">
+								Hake einzelne Lernziele direkt als erreicht ab, schalte gesperrte Themen frei oder passe das Niveau an.
+							</p>
+						</div>
+
+						{topicGoalStates.length === 0 ? (
+							<div className="rounded-2xl border border-dashed border-border bg-card/50 px-4 py-6 text-center font-prose text-sm text-muted-foreground">
+								In dieser Klasse sind noch keine Lehrplan-Themen hinterlegt.
+							</div>
+						) : (
+							<div className="space-y-3">
+								{topicGoalStates.map(
+									({
+										topic,
+										cell,
+										goals,
+										required,
+										masteredGoalIds,
+										masteredSet,
+										manualGoalIds,
+									}) => {
+										const subject = subjectById.get(topic.subjectId);
+										const status: StudentTopicProgressStatus =
+											cell?.status ?? topic.releaseStatus;
+										const badge = STATUS_BADGE[status];
+										const override = student.topicOverrides[topic.id];
+										const isUnlockedOverride = override?.unlocked === true;
+										const difficultyValue = override?.difficultyOverride ?? "default";
+
+										return (
+											<div
+												key={topic.id}
+												className="space-y-3 rounded-2xl border border-border bg-background p-4 shadow-xs"
+											>
+												<div className="flex flex-wrap items-start justify-between gap-2">
+													<div className="min-w-0">
+														<div className="flex items-center gap-2">
+															<span
+																className="size-2.5 shrink-0 rounded-full"
+																style={{
+																	backgroundColor: `hsl(${subject?.hue ?? 200} 58% 46%)`,
+																}}
+															/>
+															<span className="font-prose text-sm font-semibold text-foreground">
+																{topic.title}
+															</span>
+														</div>
+														<p className="mt-0.5 pl-4.5 font-ui text-xs text-muted-foreground">
+															{masteredGoalIds.length}/{goals.length} Ziele ({required} benötigt)
+															{" · "}
+															{cell?.percentComplete ?? 0} %
+														</p>
+													</div>
+
+													<span
+														className={`rounded-full border px-2.5 py-0.5 font-ui text-[11px] font-medium ${badge.className}`}
+													>
+														{badge.label}
+													</span>
+												</div>
+
+												{/* Interactive goal checkboxes (teacher sign-off) */}
+												{goals.length > 0 ? (
+													<div className="space-y-1.5 rounded-xl bg-card/80 p-2.5">
+														{goals.map((goal) => {
+															const isManual = manualGoalIds.has(goal.id);
+															const isMastered = masteredSet.has(goal.id);
+															const busy = updatingKey === `${topic.id}:${goal.id}`;
+
+															return (
+																<button
+																	key={goal.id}
+																	type="button"
+																	disabled={busy}
+																	onClick={() =>
+																		handleToggleGoal(topic.id, goal.id, isManual)
+																	}
+																	className="flex w-full items-start gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-background disabled:opacity-60"
+																>
+																	{isMastered ? (
+																		<CheckCircle2 className="mt-0.5 size-4 shrink-0 text-[#52b89a]" />
+																	) : (
+																		<Circle className="mt-0.5 size-4 shrink-0 text-muted-foreground/60" />
+																	)}
+																	<div className="min-w-0 flex-1">
+																		<p
+																			className={`font-prose text-xs leading-snug ${
+																				isMastered
+																					? "font-medium text-foreground"
+																					: "text-muted-foreground"
+																			}`}
+																		>
+																			{goal.title}
+																		</p>
+																	</div>
+																	{isManual ? (
+																		<span className="shrink-0 rounded-full bg-[#ecf7f4] px-2 py-0.5 font-ui text-[10px] font-medium text-[#1c6b53]">
+																			Bestätigt
+																		</span>
+																	) : null}
+																</button>
+															);
+														})}
+													</div>
+												) : null}
+
+												{/* Differentiation controls + direct thread link */}
+												<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+													<div className="flex flex-wrap items-center gap-2">
+														<button
+															type="button"
+															disabled={updatingKey === `unlock:${topic.id}`}
+															onClick={() =>
+																handleToggleUnlock(topic.id, isUnlockedOverride)
+															}
+															className={[
+																"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-ui text-xs transition-colors",
+																isUnlockedOverride
+																	? "border-[#52b89a]/50 bg-[#ecf7f4] font-medium text-[#1c6b53]"
+																	: "border-border bg-card text-muted-foreground hover:text-foreground",
+															].join(" ")}
+														>
+															{isUnlockedOverride ? (
+																<Unlock className="size-3" />
+															) : (
+																<Lock className="size-3" />
+															)}
+															{isUnlockedOverride ? "Freigeschaltet" : "Freischalten"}
+														</button>
+
+														<label className="inline-flex items-center gap-1.5 font-ui text-xs text-muted-foreground">
+															<span>Niveau:</span>
+															<select
+																disabled={updatingKey === `diff:${topic.id}`}
+																value={difficultyValue}
+																onChange={(e) =>
+																	handleDifficultyOverride(topic.id, e.target.value)
+																}
+																className="h-7 rounded-full border border-border bg-card px-2.5 font-ui text-xs text-foreground"
+															>
+																<option value="default">Standard</option>
+																<option value="basis">Basis</option>
+																<option value="mittel">Mittel</option>
+																<option value="erweitert">Erweitert</option>
+															</select>
+														</label>
+													</div>
+
+													{cell?.chatId ? (
+														<Link
+															href={`/chat/${cell.chatId}`}
+															className="inline-flex items-center gap-1 font-ui text-xs font-semibold text-[#297679] hover:underline"
+														>
+															<span>Thread öffnen</span>
+															<ArrowRight className="size-3" />
+														</Link>
+													) : null}
+												</div>
+											</div>
+										);
+									},
+								)}
+							</div>
+						)}
+					</section>
+
+					{/* Direkten Hintergrund-Impuls senden */}
+					<section className="space-y-3 rounded-3xl bg-card p-5">
+						<div className="flex items-center gap-2 font-title text-base font-bold text-foreground">
+							<Sparkles className="size-4 text-[#ed9a62]" />
+							Direkter Tutor-Impuls im Hintergrund
+						</div>
+
+						<form onSubmit={handleSendImpulse} className="space-y-2.5">
+							{classTopics.length > 0 ? (
+								<select
+									value={impulseTopicId}
+									onChange={(e) => setImpulseTopicId(e.target.value)}
+									aria-label="Thema für Tutor-Impuls"
+									className="h-9 w-full rounded-xl border border-input bg-background px-3 font-prose text-sm text-foreground"
+								>
+									{classTopics.map((topic) => (
+										<option key={topic.id} value={topic.id}>
+											{subjectById.get(topic.subjectId)?.shortCode ?? "—"} · {topic.title}
+										</option>
+									))}
+								</select>
+							) : null}
+
+							<Textarea
+								rows={2}
+								value={impulseMessage}
+								onChange={(e) => setImpulseMessage(e.target.value)}
+								placeholder="Vertraulicher Hinweis für die nächste Antwort des KI-Tutors…"
+								className="rounded-xl bg-background font-prose text-sm"
+							/>
+
+							<div className="flex items-center justify-between gap-2">
+								{impulseSent ? (
+									<span className="inline-flex items-center gap-1 font-ui text-xs font-medium text-[#1c6b53]">
+										<Check className="size-3.5" />
+										Impuls gesendet
+									</span>
+								) : (
+									<span className="font-prose text-xs text-muted-foreground">
+										Für die Schülerin / den Schüler unsichtbar.
+									</span>
+								)}
+								<button
+									type="submit"
+									disabled={
+										sendingImpulse ||
+										!impulseMessage.trim() ||
+										classTopics.length === 0
+									}
+									className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-1.5 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f] disabled:opacity-50"
+								>
+									<Send className="size-3.5" />
+									{sendingImpulse ? "Sende…" : "Impuls senden"}
+								</button>
+							</div>
+						</form>
+
+						{sortedImpulses.length > 0 ? (
+							<div className="space-y-1.5 border-t border-border/70 pt-3">
+								<p className="font-ui text-[11px] font-medium text-muted-foreground">
+									Zuletzt gesendete Impulse ({sortedImpulses.length})
+								</p>
+								<div className="max-h-36 space-y-1.5 overflow-y-auto pr-1">
+									{sortedImpulses.map((imp) => (
+										<div
+											key={imp.id}
+											className="rounded-xl border border-border bg-background px-3 py-2"
+										>
+											<div className="flex items-center justify-between gap-2">
+												<span className="truncate font-ui text-xs font-medium text-foreground">
+													{topicById.get(imp.topicId)?.title ?? imp.topicId}
+												</span>
+												<span className="shrink-0 font-ui text-[11px] text-muted-foreground">
+													{formatTimeAgo(imp.createdAt)}
+												</span>
+											</div>
+											<p className="mt-1 font-prose text-xs text-muted-foreground">
+												{imp.message}
+											</p>
+										</div>
+									))}
+								</div>
+							</div>
+						) : null}
+					</section>
+
+					{/* Private Lehrkraft-Notiz */}
+					<section className="space-y-2.5 rounded-3xl border border-border bg-background p-5">
 						<div className="flex items-center justify-between gap-2">
 							<label
 								htmlFor="student-profile-note"
-								className="font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+								className="font-title text-base font-bold text-foreground"
 							>
-								Lehrkraft-Notiz zum Lernprofil
+								Private Lehrkraft-Notiz
 							</label>
 							<span className="font-ui text-[11px] text-muted-foreground">
 								Fließt vertraulich in den KI-Tutor ein
@@ -325,14 +794,14 @@ export function StudentDetailDrawer({
 							rows={3}
 							value={noteDraft}
 							onChange={(e) => setNoteDraft(e.target.value)}
-							placeholder="z. B. Arbeitet sehr gründlich, braucht bei Termumformungen visuelle Zwischenschritte…"
-							className="bg-background font-prose text-sm"
+							placeholder="z. B. Arbeitet sehr gründlich, profitiert von visuellen Zwischenschritten…"
+							className="rounded-xl bg-card/50 font-prose text-sm"
 						/>
 						<div className="flex items-center justify-end gap-2">
 							{noteSaved ? (
-								<span className="inline-flex items-center gap-1 font-ui text-xs text-emerald-400">
+								<span className="inline-flex items-center gap-1 font-ui text-xs font-medium text-[#1c6b53]">
 									<Check className="size-3.5" />
-									Gespeichert
+									Notiz gespeichert
 								</span>
 							) : null}
 							<Button
@@ -341,221 +810,10 @@ export function StudentDetailDrawer({
 								size="sm"
 								disabled={savingNote}
 								onClick={handleSaveNote}
-								className="font-ui text-xs"
+								className="rounded-full font-ui text-xs"
 							>
 								{savingNote ? "Speichere…" : "Notiz speichern"}
 							</Button>
-						</div>
-					</section>
-
-					{/* Direkten Tutor-Impuls senden */}
-					<section className="space-y-3 rounded-lg border border-border bg-card p-4">
-						<div className="flex items-center gap-1.5 font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-							<Sparkles className="size-3.5 text-amber-400" />
-							Direkten Tutor-Impuls senden
-						</div>
-
-						<form onSubmit={handleSendImpulse} className="space-y-2.5">
-							<select
-								value={impulseTopicId}
-								onChange={(e) => setImpulseTopicId(e.target.value)}
-								aria-label="Thema für Tutor-Impuls"
-								className="h-9 w-full rounded-md border border-input bg-background px-3 font-prose text-sm text-foreground"
-							>
-								{orderedTopics.map((topic) => (
-									<option key={topic.id} value={topic.id}>
-										{subjectById.get(topic.subjectId)?.shortCode ?? "—"} · {topic.title}
-									</option>
-								))}
-							</select>
-
-							<Textarea
-								rows={2}
-								value={impulseMessage}
-								onChange={(e) => setImpulseMessage(e.target.value)}
-								placeholder="Pädagogischer Hinweis für die nächste Antwort des KI-Tutors…"
-								className="bg-background font-prose text-sm"
-							/>
-
-							<div className="flex items-center justify-between gap-2">
-								{impulseSent ? (
-									<span className="inline-flex items-center gap-1 font-ui text-xs text-emerald-400">
-										<Check className="size-3.5" />
-										Impuls an KI-Tutor übermittelt
-									</span>
-								) : (
-									<span className="font-prose text-xs text-muted-foreground">
-										Steuert die nächste KI-Antwort unauffällig im Hintergrund.
-									</span>
-								)}
-								<Button
-									type="submit"
-									size="sm"
-									disabled={sendingImpulse || !impulseMessage.trim()}
-									className="font-ui text-xs"
-								>
-									<Send className="size-3.5" />
-									{sendingImpulse ? "Sende…" : "Impuls an KI-Tutor senden"}
-								</Button>
-							</div>
-						</form>
-
-						{sortedImpulses.length > 0 ? (
-							<div className="space-y-2 border-t border-border/70 pt-3">
-								<p className="font-ui text-[11px] uppercase tracking-wider text-muted-foreground">
-									Gesendete Impulse ({sortedImpulses.length})
-								</p>
-								<div className="max-h-40 space-y-1.5 overflow-y-auto pr-1">
-									{sortedImpulses.map((imp) => (
-										<div
-											key={imp.id}
-											className="rounded-md border border-border/70 bg-background/70 px-3 py-2"
-										>
-											<div className="flex items-center justify-between gap-2">
-												<span className="truncate font-ui text-xs font-medium text-foreground">
-													{topicById.get(imp.topicId)?.title ?? imp.topicId}
-												</span>
-												<span className="shrink-0 font-ui text-[11px] text-muted-foreground">
-													{formatTimeAgo(imp.createdAt)}
-												</span>
-											</div>
-											<p className="mt-1 font-prose text-xs leading-relaxed text-muted-foreground">
-												{imp.message}
-											</p>
-										</div>
-									))}
-								</div>
-							</div>
-						) : null}
-					</section>
-
-					{/* Fortschritt pro Thema & Differenzierung */}
-					<section className="space-y-3">
-						<h3 className="font-ui text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-							Fortschritt pro Thema & Individuelle Differenzierung
-						</h3>
-						<div className="space-y-2.5">
-							{orderedTopics.map((topic) => {
-								const cell = topicMatrix[topic.id];
-								const subject = subjectById.get(topic.subjectId);
-								const status: StudentTopicProgressStatus =
-									cell?.status ?? topic.releaseStatus;
-								const badge = STATUS_BADGE[status];
-								const override = student.topicOverrides[topic.id];
-								const isUnlockedOverride = override?.unlocked === true;
-								const difficultyValue = override?.difficultyOverride ?? "default";
-								const isBusy = updatingTopicId === topic.id;
-
-								return (
-									<div
-										key={topic.id}
-										className="space-y-2.5 rounded-lg border border-border bg-card p-3.5"
-									>
-										<div className="flex flex-wrap items-start justify-between gap-2">
-											<div className="min-w-0">
-												<div className="flex items-center gap-2">
-													<span
-														className="size-2.5 shrink-0 rounded-full"
-														style={{
-															backgroundColor: `hsl(${subject?.hue ?? 215} 70% 55%)`,
-														}}
-													/>
-													<span className="font-prose text-sm font-semibold text-foreground">
-														{topic.title}
-													</span>
-												</div>
-												<div className="mt-1 flex flex-wrap items-center gap-2.5 pl-4.5 font-ui text-xs text-muted-foreground">
-													<span>{cell?.percentComplete ?? 0} %</span>
-													<span>·</span>
-													<span>
-														Schritte: {cell?.completedSteps ?? 0}/{cell?.totalSteps ?? 0}
-													</span>
-													{cell?.accuracy !== null && cell?.accuracy !== undefined ? (
-														<>
-															<span>·</span>
-															<span>Treffer: {Math.round(cell.accuracy * 100)} %</span>
-														</>
-													) : null}
-													{cell?.avgConfidence !== null && cell?.avgConfidence !== undefined ? (
-														<>
-															<span>·</span>
-															<span>
-																Sicherheit: {cell.avgConfidence.toFixed(1).replace(".", ",")}/5
-															</span>
-														</>
-													) : null}
-													<span>·</span>
-													<span>{cell?.activeMinutes ?? 0} Min.</span>
-												</div>
-											</div>
-
-											<div className="flex items-center gap-1.5">
-												{cell && cell.openAlertCount > 0 ? (
-													<span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-ui text-[11px] text-rose-400">
-														<AlertTriangle className="size-3" />
-														{cell.openAlertCount}
-													</span>
-												) : null}
-												<span
-													className={`rounded-full border px-2 py-0.5 font-ui text-[11px] ${badge.className}`}
-												>
-													{badge.label}
-												</span>
-											</div>
-										</div>
-
-										{/* Differentiation controls + session link */}
-										<div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-											<div className="flex flex-wrap items-center gap-3">
-												<button
-													type="button"
-													disabled={isBusy}
-													onClick={() => handleToggleUnlock(topic.id, isUnlockedOverride)}
-													className={[
-														"inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-ui text-xs transition-colors",
-														isUnlockedOverride
-															? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
-															: "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-													].join(" ")}
-												>
-													{isUnlockedOverride ? (
-														<Unlock className="size-3" />
-													) : (
-														<Lock className="size-3" />
-													)}
-													{isUnlockedOverride ? "Individuell freigeschaltet" : "Freischalten"}
-												</button>
-
-												<label className="inline-flex items-center gap-1.5 font-ui text-xs text-muted-foreground">
-													<span>Niveau:</span>
-													<select
-														disabled={isBusy}
-														value={difficultyValue}
-														onChange={(e) =>
-															handleDifficultyOverride(topic.id, e.target.value)
-														}
-														className="h-7 rounded border border-input bg-background px-2 font-ui text-xs text-foreground"
-													>
-														<option value="default">Standard</option>
-														<option value="basis">Basis</option>
-														<option value="mittel">Mittel</option>
-														<option value="erweitert">Erweitert</option>
-													</select>
-												</label>
-											</div>
-
-											{cell?.chatId ? (
-												<Button asChild variant="outline" size="xs" className="font-ui text-xs">
-													<Link href={`/chat/${cell.chatId}`}>
-														<ExternalLink className="size-3" />
-														Sitzung ansehen
-													</Link>
-												</Button>
-											) : null}
-										</div>
-									</div>
-								);
-							})}
 						</div>
 					</section>
 				</div>

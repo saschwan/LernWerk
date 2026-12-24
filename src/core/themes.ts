@@ -198,6 +198,11 @@ export const BUILTIN_THEMES: readonly Theme[] = [
 		accent: "#4f8a46", bold: "#4f8a46", italic: "#8a5cb5", code: "#b8623b",
 		error: "#c0533f", success: "#4f8a46", warning: "#b8862c",
 	}),
+	builtin("Zebis", "light", {
+		background: "#ffffff", surface: "#f5f1ed", border: "#e8e8e8", text: "#09090b", textMuted: "#4d4d4d",
+		accent: "#297679", bold: "#09090b", italic: "#297679", code: "#865838",
+		error: "#e4706e", success: "#52b89a", warning: "#ed9a62",
+	}),
 	builtin("NvChad Onedark", "dark", {
 		background: "#1e222a", surface: "#282c34", border: "#42464e", text: "#abb2bf", textMuted: "#565c64",
 		accent: "#61afef", bold: "#c882e7", italic: "#a3b8ef", code: "#e7c787",

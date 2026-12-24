@@ -6,68 +6,90 @@ import {
 	ArrowLeft,
 	Check,
 	CheckCircle2,
+	Circle,
 	Clock,
-	Coffee,
+	Eye,
+	FlaskConical,
 	HandHelping,
 	Loader2,
-	Pause,
-	Play,
 	Send,
+	Sparkles,
 	Target,
 	X,
 } from "lucide-react";
-import { formatPercent } from "@/src/core";
+import {
+	deriveMasteredGoalIds,
+	deriveTopicGoals,
+	matchCuratedVisuals,
+	resolveRequiredGoalsToPass,
+} from "@/src/core";
 import { useSchool } from "@/components/school-context";
-import { useI18n } from "@/components/i18n";
+import { TopicVisualPanel } from "@/components/visuals/topic-visual-panel";
 import { cn } from "@/lib/utils";
 
 export function StudentLessonBar({ chatId }: { chatId: string }) {
-	const { state, overview, role, activeStudent, requestHelp } = useSchool();
-	const { locale } = useI18n();
+	const { state, overview, role, activeStudent, requestHelp, sendImpulse } =
+		useSchool();
 
-	const [popoverOpen, setPopoverOpen] = useState(false);
+	const [visualDrawerOpen, setVisualDrawerOpen] = useState(false);
 	const [goalsOpen, setGoalsOpen] = useState(false);
+	const [helpOpen, setHelpOpen] = useState(false);
+	const [impulseOpen, setImpulseOpen] = useState(false);
 	const [elapsedMinutes, setElapsedMinutes] = useState(0);
-	const [timerPaused, setTimerPaused] = useState(false);
-	const [breakReminderDismissed, setBreakReminderDismissed] = useState(false);
-	const [message, setMessage] = useState("");
-	const [submitting, setSubmitting] = useState(false);
-	const [sentConfirmation, setSentConfirmation] = useState(false);
-	const [submitError, setSubmitError] = useState<string | null>(null);
-	const popoverRef = useRef<HTMLDivElement>(null);
+
+	const [helpMessage, setHelpMessage] = useState("");
+	const [helpSubmitting, setHelpSubmitting] = useState(false);
+	const [helpSent, setHelpSent] = useState(false);
+	const [helpError, setHelpError] = useState<string | null>(null);
+
+	const [impulseMessage, setImpulseMessage] = useState("");
+	const [impulseSubmitting, setImpulseSubmitting] = useState(false);
+	const [impulseSent, setImpulseSent] = useState(false);
+	const [impulseError, setImpulseError] = useState<string | null>(null);
+
 	const goalsPopoverRef = useRef<HTMLDivElement>(null);
+	const helpPopoverRef = useRef<HTMLDivElement>(null);
+	const impulsePopoverRef = useRef<HTMLDivElement>(null);
 
 	useEffect(() => {
-		setElapsedMinutes(0);
-		setTimerPaused(false);
-		setBreakReminderDismissed(false);
+		setVisualDrawerOpen(false);
 		setGoalsOpen(false);
-		setPopoverOpen(false);
+		setHelpOpen(false);
+		setImpulseOpen(false);
+		setElapsedMinutes(0);
+		setHelpSent(false);
+		setHelpError(null);
+		setImpulseSent(false);
+		setImpulseError(null);
 	}, [chatId]);
 
 	useEffect(() => {
-		if (timerPaused) return;
+		if (role !== "student") return;
 		const id = window.setInterval(() => {
 			setElapsedMinutes((prev) => prev + 1);
 		}, 60_000);
 		return () => window.clearInterval(id);
-	}, [timerPaused, chatId]);
+	}, [role, chatId]);
 
 	useEffect(() => {
-		if (!popoverOpen && !goalsOpen) return;
+		if (!goalsOpen && !helpOpen && !impulseOpen) return;
 		const onPointerDown = (event: MouseEvent) => {
 			const target = event.target as Node;
-			if (popoverOpen && !popoverRef.current?.contains(target)) {
-				setPopoverOpen(false);
-			}
 			if (goalsOpen && !goalsPopoverRef.current?.contains(target)) {
 				setGoalsOpen(false);
+			}
+			if (helpOpen && !helpPopoverRef.current?.contains(target)) {
+				setHelpOpen(false);
+			}
+			if (impulseOpen && !impulsePopoverRef.current?.contains(target)) {
+				setImpulseOpen(false);
 			}
 		};
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
-				setPopoverOpen(false);
 				setGoalsOpen(false);
+				setHelpOpen(false);
+				setImpulseOpen(false);
 			}
 		};
 		document.addEventListener("mousedown", onPointerDown);
@@ -76,7 +98,7 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 			document.removeEventListener("mousedown", onPointerDown);
 			document.removeEventListener("keydown", onKeyDown);
 		};
-	}, [popoverOpen, goalsOpen]);
+	}, [goalsOpen, helpOpen, impulseOpen]);
 
 	const link = state?.sessionLinks[chatId] ?? null;
 
@@ -91,6 +113,15 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 		return state.subjects.find((s) => s.id === subjectId) ?? null;
 	}, [state, link, topic]);
 
+	const sessionStudent = useMemo(() => {
+		if (!state || !link) return activeStudent;
+		return (
+			state.students.find((s) => s.id === link.studentId) ??
+			activeStudent ??
+			null
+		);
+	}, [state, link, activeStudent]);
+
 	const progress = useMemo(() => {
 		if (!overview || !link) return null;
 		return (
@@ -102,28 +133,55 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 		);
 	}, [overview, link, activeStudent]);
 
-	// Only render for student role on school-linked sessions.
-	if (!state || role !== "student" || !link) {
+	const goalsSummary = useMemo(() => {
+		if (!topic) return null;
+		const goals = deriveTopicGoals(topic);
+		const required = resolveRequiredGoalsToPass(topic, goals);
+		const override = sessionStudent?.topicOverrides[topic.id];
+		const masteredIds = progress
+			? deriveMasteredGoalIds({ topic, goals, progress, override })
+			: (override?.completedGoalIds ?? []).filter((id) =>
+					goals.some((goal) => goal.id === id),
+				);
+		const masteredSet = new Set(masteredIds);
+		return {
+			goals,
+			masteredSet,
+			masteredCount: masteredIds.length,
+			totalCount: goals.length,
+			passed: masteredIds.length >= required,
+		};
+	}, [topic, sessionStudent, progress]);
+
+	const matchedVisuals = useMemo(() => {
+		if (!topic) return [];
+		return matchCuratedVisuals({
+			visualIds: topic.visualIds,
+			subjectId: topic.subjectId,
+			query: topic.title,
+		});
+	}, [topic]);
+
+	if (!state || !link) {
 		return null;
 	}
 
-	const subjectHue = subject?.hue ?? 215;
-	const modeLabel = link.mode === "practice" ? "Übung" : "Lektion";
+	const subjectHue = subject?.hue ?? 182;
+	const hasVisuals = Boolean(topic && matchedVisuals.length > 0);
 	const hasLearningGoals = Boolean(
 		topic &&
 			(topic.description ||
 				topic.teacherGuidance.keyConcepts.length > 0 ||
-				topic.teacherGuidance.learningObjectives.length > 0),
+				(goalsSummary && goalsSummary.goals.length > 0)),
 	);
-	const showBreakReminder = elapsedMinutes >= 25 && !breakReminderDismissed;
 
-	async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+	async function handleHelpSubmit(event: React.FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!link || submitting) return;
-		setSubmitting(true);
-		setSubmitError(null);
+		if (!link || helpSubmitting) return;
+		setHelpSubmitting(true);
+		setHelpError(null);
 		try {
-			const trimmed = message.trim();
+			const trimmed = helpMessage.trim();
 			const alert = await requestHelp({
 				studentId: link.studentId,
 				topicId: link.topicId,
@@ -131,338 +189,203 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 				message: trimmed || "Ich brauche Hilfe bei diesem Lernschritt.",
 			});
 			if (alert) {
-				setSentConfirmation(true);
-				setMessage("");
+				setHelpSent(true);
+				setHelpMessage("");
 			} else {
-				setSubmitError(
+				setHelpError(
 					"Die Nachricht konnte nicht gesendet werden. Bitte versuche es erneut.",
 				);
 			}
 		} catch {
-			setSubmitError(
+			setHelpError(
 				"Die Nachricht konnte nicht gesendet werden. Bitte versuche es erneut.",
 			);
 		} finally {
-			setSubmitting(false);
+			setHelpSubmitting(false);
 		}
 	}
 
-	return (
-		<div
-			data-testid="student-lesson-bar"
-			className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card/80 px-4 py-2 text-xs font-ui text-foreground"
-		>
-			{/* Left: Back link + Subject & Topic identity */}
-			<div className="flex min-w-0 items-center gap-2.5">
-				<Link
-					href="/lernen"
-					className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-				>
-					<ArrowLeft className="size-3.5" />
-					<span>Zum Lernplan</span>
-				</Link>
+	async function handleImpulseSubmit(event: React.FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		if (!link || impulseSubmitting) return;
+		const trimmed = impulseMessage.trim();
+		if (!trimmed) return;
+		setImpulseSubmitting(true);
+		setImpulseError(null);
+		try {
+			const ok = await sendImpulse(link.studentId, link.topicId, trimmed);
+			if (ok) {
+				setImpulseSent(true);
+				setImpulseMessage("");
+			} else {
+				setImpulseError(
+					"Der Tutor-Impuls konnte nicht gesendet werden. Bitte erneut versuchen.",
+				);
+			}
+		} catch {
+			setImpulseError(
+				"Der Tutor-Impuls konnte nicht gesendet werden. Bitte erneut versuchen.",
+			);
+		} finally {
+			setImpulseSubmitting(false);
+		}
+	}
 
-				<span
-					aria-hidden="true"
-					className="h-3.5 w-px shrink-0 bg-border"
-				/>
-
-				<div className="flex min-w-0 items-center gap-2">
-					<span
-						className="size-2 shrink-0 rounded-full"
-						style={{ backgroundColor: `hsl(${subjectHue}, 65%, 52%)` }}
-					/>
-					{subject ? (
-						<span className="hidden shrink-0 text-muted-foreground sm:inline">
-							{subject.name}
-						</span>
-					) : null}
-					{subject && topic ? (
-						<span
-							aria-hidden="true"
-							className="hidden text-muted-foreground/50 sm:inline"
-						>
-							·
-						</span>
-					) : null}
-					<span className="truncate font-medium text-foreground">
-						{topic?.title ?? "Lernsitzung"}
-					</span>
-					<span className="shrink-0 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground">
-						{modeLabel}
-					</span>
-				</div>
-			</div>
-
-			{/* Right: Focus Timer, Live Progress, Learning Goals & Request Help */}
-			<div className="flex shrink-0 items-center gap-2.5">
-				{/* Calm Lernzeit-Fokus-Timer */}
-				<div className="flex items-center gap-1.5">
-					<button
-						type="button"
-						data-testid="student-focus-timer"
-						aria-pressed={timerPaused}
-						title={
-							timerPaused
-								? "Lernzeit-Fokus-Timer fortsetzen"
-								: "Lernzeit-Fokus-Timer pausieren"
-						}
-						onClick={() => setTimerPaused((prev) => !prev)}
-						className={cn(
-							"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-ui transition-colors",
-							timerPaused
-								? "border-border/70 bg-background/60 text-muted-foreground hover:bg-accent hover:text-foreground"
-								: "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-						)}
+	// Teacher read-only inspection strip when viewing a student's thread
+	if (role === "teacher") {
+		return (
+			<div
+				data-testid="teacher-lesson-bar"
+				className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card/80 px-4 py-2.5 text-xs font-ui text-foreground"
+			>
+				<div className="flex min-w-0 flex-wrap items-center gap-2.5">
+					<Link
+						href="/lehrer"
+						className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 					>
-						<Clock className="size-3.5 shrink-0" />
-						<span className="tabular-nums">{elapsedMinutes} Min.</span>
-						{timerPaused ? (
-							<Play className="size-3 shrink-0" />
-						) : (
-							<Pause className="size-3 shrink-0 opacity-60" />
-						)}
-					</button>
+						<ArrowLeft className="size-3.5" />
+						<span>Zurück zum Lehrer-Cockpit</span>
+					</Link>
 
-					{showBreakReminder ? (
-						<span
-							data-testid="student-break-reminder"
-							className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-ui text-amber-700 dark:text-amber-300"
-						>
-							<Coffee className="size-3 shrink-0" />
-							<span>Kurze Pause empfohlen</span>
-							<button
-								type="button"
-								aria-label="Pausenhinweis ausblenden"
-								onClick={() => setBreakReminderDismissed(true)}
-								className="ml-0.5 rounded-full p-0.5 transition-colors hover:bg-amber-500/15"
-							>
-								<X className="size-3" />
-							</button>
+					<span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+
+					<span className="inline-flex items-center gap-1.5 rounded-full border border-[#ed9a62]/45 bg-[#ed9a62]/12 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+						<Eye className="size-3 text-[#c96f32]" />
+						<span>
+							Lehrkraft-Ansicht: Sitzung von{" "}
+							{sessionStudent?.name ?? "Schüler:in"}
+						</span>
+					</span>
+
+					{topic ? (
+						<span className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground">
+							<span
+								className="size-2 shrink-0 rounded-full"
+								style={{ backgroundColor: `hsl(${subjectHue}, 58%, 46%)` }}
+							/>
+							<span className="truncate font-medium text-foreground">
+								{topic.title}
+							</span>
 						</span>
 					) : null}
-				</div>
 
-				{progress ? (
-					<div className="hidden items-center gap-2 text-muted-foreground md:flex">
-						<span>
-							{progress.totalSteps > 0
-								? `Schritt ${progress.completedSteps} von ${progress.totalSteps}`
-								: formatPercent(progress.percentComplete, locale)}
-						</span>
-						<div className="h-1.5 w-20 overflow-hidden rounded-full bg-accent">
-							<div
-								className="h-full rounded-full transition-all duration-300"
-								style={{
-									width: `${progress.percentComplete}%`,
-									backgroundColor:
-										progress.status === "completed"
-											? "var(--lh-success)"
-											: `hsl(${subjectHue}, 65%, 52%)`,
-								}}
-							/>
-						</div>
-					</div>
-				) : null}
-
-				{/* Lernziele Quick-Popover (strictly student-facing fields only) */}
-				{topic && hasLearningGoals ? (
-					<div ref={goalsPopoverRef} className="relative">
-						<button
-							type="button"
-							data-testid="student-learning-goals-button"
-							aria-expanded={goalsOpen}
-							onClick={() => {
-								setGoalsOpen((prev) => !prev);
-								setPopoverOpen(false);
-							}}
+					{goalsSummary ? (
+						<span
 							className={cn(
-								"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-ui transition-colors",
-								goalsOpen
-									? "border-foreground/30 bg-accent text-foreground"
-									: "border-border bg-background text-foreground hover:bg-accent",
+								"shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+								goalsSummary.passed
+									? "border-[#52b89a]/40 bg-[#52b89a]/14 text-[#1c6b53]"
+									: "border-border bg-background text-muted-foreground",
 							)}
 						>
-							<Target className="size-3.5 text-muted-foreground" />
-							<span>Lernziele</span>
-						</button>
+							{goalsSummary.masteredCount}/{goalsSummary.totalCount} Ziele
+						</span>
+					) : null}
+				</div>
 
-						{goalsOpen ? (
-							<div
-								data-testid="student-learning-goals-popover"
-								className="absolute right-0 top-full z-40 mt-2 w-88 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-4 shadow-xl space-y-3.5"
-							>
-								<div className="flex items-start justify-between gap-2">
-									<div className="space-y-0.5">
-										<p className="text-[11px] font-ui uppercase tracking-wider text-muted-foreground">
-											Lernziele
-										</p>
-										<p className="font-title text-base tracking-tight text-foreground">
-											{topic.title}
-										</p>
-									</div>
-									<button
-										type="button"
-										aria-label="Lernziele schließen"
-										onClick={() => setGoalsOpen(false)}
-										className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-									>
-										<X className="size-3.5" />
-									</button>
-								</div>
-
-								{topic.description ? (
-									<p className="font-prose text-sm text-muted-foreground">
-										{topic.description}
-									</p>
-								) : null}
-
-								{topic.teacherGuidance.keyConcepts.length > 0 ? (
-									<div className="space-y-1.5">
-										<p className="text-[11px] font-ui uppercase tracking-wider text-muted-foreground">
-											Kernbegriffe
-										</p>
-										<div className="flex flex-wrap gap-1.5">
-											{topic.teacherGuidance.keyConcepts.map((concept) => (
-												<span
-													key={concept}
-													className="inline-flex items-center rounded-md border border-border/80 bg-background px-2 py-0.5 text-xs font-ui text-foreground/90"
-												>
-													{concept}
-												</span>
-											))}
-										</div>
-									</div>
-								) : null}
-
-								{topic.teacherGuidance.learningObjectives.length > 0 ? (
-									<div className="space-y-1.5">
-										<p className="text-[11px] font-ui uppercase tracking-wider text-muted-foreground">
-											Woran du arbeitest
-										</p>
-										<ul className="space-y-1.5">
-											{topic.teacherGuidance.learningObjectives.map((objective) => (
-												<li
-													key={objective}
-													className="flex items-start gap-2 font-prose text-sm text-foreground/90"
-												>
-													<CheckCircle2
-														className="mt-0.5 size-3.5 shrink-0"
-														style={{ color: `hsl(${subjectHue}, 65%, 52%)` }}
-													/>
-													<span>{objective}</span>
-												</li>
-											))}
-										</ul>
-									</div>
-								) : null}
-							</div>
-						) : null}
-					</div>
-				) : null}
-
-				<div ref={popoverRef} className="relative">
+				<div ref={impulsePopoverRef} className="relative shrink-0">
 					<button
 						type="button"
-						data-testid="student-request-help"
-						aria-expanded={popoverOpen}
+						data-testid="teacher-send-impulse-button"
+						aria-expanded={impulseOpen}
 						onClick={() => {
-							setPopoverOpen((prev) => !prev);
-							setGoalsOpen(false);
-							setSubmitError(null);
+							setImpulseOpen((prev) => !prev);
+							setImpulseError(null);
 						}}
 						className={cn(
-							"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-ui transition-colors",
-							sentConfirmation && !popoverOpen
-								? "border-emerald-500/35 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/18"
-								: "border-border bg-background text-foreground hover:bg-accent",
+							"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+							impulseSent && !impulseOpen
+								? "border-[#52b89a]/45 bg-[#52b89a]/14 text-[#1c6b53]"
+								: "border-[#3cb7ba] bg-[#3cb7ba] text-[#09090b] hover:bg-[#60d7da]",
 						)}
 					>
-						{sentConfirmation && !popoverOpen ? (
+						{impulseSent && !impulseOpen ? (
 							<>
 								<Check className="size-3.5" />
-								<span>Lehrkraft benachrichtigt</span>
+								<span>Impuls gesendet</span>
 							</>
 						) : (
 							<>
-								<HandHelping className="size-3.5 text-muted-foreground" />
-								<span>Lehrkraft um Hilfe bitten</span>
+								<Sparkles className="size-3.5" />
+								<span>Tutor-Impuls senden</span>
 							</>
 						)}
 					</button>
 
-					{popoverOpen ? (
-						<div className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-popover p-4 shadow-xl">
+					{impulseOpen ? (
+						<div
+							data-testid="teacher-send-impulse-popover"
+							className="absolute right-0 top-full z-40 mt-2 w-84 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-popover p-4 shadow-xl"
+						>
 							<div className="flex items-start justify-between gap-2">
 								<div className="space-y-0.5">
-									<p className="text-xs font-ui font-medium text-foreground">
-										Lehrkraft um Hilfe bitten
+									<p className="text-xs font-semibold text-foreground">
+										Tutor-Impuls senden
 									</p>
-									<p className="font-prose text-sm text-muted-foreground">
-										Deine Lehrkraft sieht das Thema und kann dir direkt einen
-										Hinweis schicken.
+									<p className="text-xs text-muted-foreground">
+										Erscheint als persönlicher Hinweis für{" "}
+										{sessionStudent?.name ?? "die Schülerin / den Schüler"} und
+										steuert den nächsten Lernschritt.
 									</p>
 								</div>
 								<button
 									type="button"
 									aria-label="Schließen"
-									onClick={() => setPopoverOpen(false)}
-									className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+									onClick={() => setImpulseOpen(false)}
+									className="rounded-full p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
 								>
 									<X className="size-3.5" />
 								</button>
 							</div>
 
-							{sentConfirmation ? (
+							{impulseSent ? (
 								<div className="mt-3 space-y-3">
-									<div className="rounded-lg border border-emerald-500/30 bg-emerald-500/12 px-3 py-2.5 text-sm font-prose text-emerald-700 dark:text-emerald-300">
-										Deine Lehrkraft wurde benachrichtigt ✓
+									<div className="rounded-xl border border-[#52b89a]/40 bg-[#52b89a]/12 px-3 py-2 text-xs text-[#1c6b53]">
+										Tutor-Impuls wurde gespeichert ✓
 									</div>
 									<div className="flex items-center justify-between gap-2">
 										<button
 											type="button"
-											onClick={() => setSentConfirmation(false)}
-											className="text-xs font-ui text-muted-foreground hover:text-foreground"
+											onClick={() => setImpulseSent(false)}
+											className="text-xs text-muted-foreground hover:text-foreground"
 										>
-											Weitere Nachricht senden
+											Weiteren Impuls senden
 										</button>
 										<button
 											type="button"
-											onClick={() => setPopoverOpen(false)}
-											className="rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-ui text-foreground hover:bg-accent"
+											onClick={() => setImpulseOpen(false)}
+											className="rounded-full border border-border bg-background px-3 py-1 text-xs text-foreground hover:bg-accent"
 										>
 											Schließen
 										</button>
 									</div>
 								</div>
 							) : (
-								<form onSubmit={handleSubmit} className="mt-3 space-y-3">
+								<form onSubmit={handleImpulseSubmit} className="mt-3 space-y-3">
 									<textarea
 										rows={3}
-										value={message}
-										onChange={(e) => setMessage(e.target.value)}
-										placeholder="Wobei hängst du fest?"
-										className="w-full resize-none rounded-lg border border-input bg-background px-3 py-2 font-prose text-sm text-foreground placeholder:text-muted-foreground focus:border-foreground/40"
+										value={impulseMessage}
+										onChange={(e) => setImpulseMessage(e.target.value)}
+										placeholder="Z. B. Bitte zuerst den Vorzeichenwechsel am Scheitelpunkt gemeinsam mit einem einfachen Beispiel klären."
+										className="w-full resize-none rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-[#3cb7ba]"
 									/>
-									{submitError ? (
-										<p className="font-prose text-xs text-error">
-											{submitError}
-										</p>
+									{impulseError ? (
+										<p className="text-xs text-destructive">{impulseError}</p>
 									) : null}
 									<div className="flex items-center justify-end gap-2">
 										<button
 											type="button"
-											onClick={() => setPopoverOpen(false)}
-											className="rounded-lg px-3 py-1.5 text-xs font-ui text-muted-foreground hover:bg-accent hover:text-foreground"
+											onClick={() => setImpulseOpen(false)}
+											className="rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
 										>
 											Abbrechen
 										</button>
 										<button
 											type="submit"
-											disabled={submitting}
-											className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-ui font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+											disabled={impulseSubmitting || !impulseMessage.trim()}
+											className="inline-flex items-center gap-1.5 rounded-full bg-[#3cb7ba] px-3.5 py-1.5 text-xs font-medium text-[#09090b] transition-colors hover:bg-[#60d7da] disabled:opacity-50"
 										>
-											{submitting ? (
+											{impulseSubmitting ? (
 												<>
 													<Loader2 className="size-3.5 animate-spin" />
 													<span>Sendet…</span>
@@ -470,7 +393,7 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 											) : (
 												<>
 													<Send className="size-3.5" />
-													<span>Hilfe anfordern</span>
+													<span>Senden</span>
 												</>
 											)}
 										</button>
@@ -481,6 +404,336 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 					) : null}
 				</div>
 			</div>
+		);
+	}
+
+	// Calm Student Lesson Bar
+	return (
+		<div className="shrink-0">
+			<div
+				data-testid="student-lesson-bar"
+				className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border bg-card/80 px-4 py-2.5 text-xs font-ui text-foreground"
+			>
+				{/* Left: Back to Lernplan · Subject dot + Topic title · Goal pill + quiet focus timer */}
+				<div className="flex min-w-0 flex-wrap items-center gap-2.5">
+					<Link
+						href="/lernen"
+						className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+					>
+						<ArrowLeft className="size-3.5" />
+						<span>Lernplan</span>
+					</Link>
+
+					<span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-border" />
+
+					<div className="flex min-w-0 items-center gap-2">
+						<span
+							className="size-2 shrink-0 rounded-full"
+							style={{ backgroundColor: `hsl(${subjectHue}, 58%, 46%)` }}
+						/>
+						<span className="truncate font-medium text-foreground">
+							{topic?.title ?? "Lernsitzung"}
+						</span>
+					</div>
+
+					{goalsSummary ? (
+						<span
+							className={cn(
+								"shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+								goalsSummary.passed
+									? "border-[#52b89a]/40 bg-[#52b89a]/14 text-[#1c6b53]"
+									: "border-border bg-background text-muted-foreground",
+							)}
+						>
+							{goalsSummary.masteredCount}/{goalsSummary.totalCount} Ziele
+						</span>
+					) : null}
+
+					<span
+						data-testid="student-focus-timer"
+						className="inline-flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground"
+					>
+						<Clock className="size-3 shrink-0" />
+						<span>{elapsedMinutes} Min.</span>
+					</span>
+				</div>
+
+				{/* Right: ONLY 3 quiet pills (Grafik / Labor, Lernziele, Hilfe) */}
+				<div className="flex shrink-0 items-center gap-2">
+					{hasVisuals ? (
+						<button
+							type="button"
+							data-testid="student-visual-toggle"
+							aria-expanded={visualDrawerOpen}
+							onClick={() => {
+								setVisualDrawerOpen((prev) => !prev);
+								setGoalsOpen(false);
+								setHelpOpen(false);
+							}}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+								visualDrawerOpen
+									? "border-[#3cb7ba] bg-[#3cb7ba]/18 text-[#116568]"
+									: "border-border bg-background text-foreground hover:border-[#3cb7ba]/60 hover:bg-accent",
+							)}
+						>
+							<FlaskConical className="size-3.5 text-[#297679]" />
+							<span>Grafik / Labor</span>
+						</button>
+					) : null}
+
+					{topic && hasLearningGoals ? (
+						<div ref={goalsPopoverRef} className="relative">
+							<button
+								type="button"
+								data-testid="student-learning-goals-button"
+								aria-expanded={goalsOpen}
+								onClick={() => {
+									setGoalsOpen((prev) => !prev);
+									setHelpOpen(false);
+								}}
+								className={cn(
+									"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+									goalsOpen
+										? "border-foreground/30 bg-accent text-foreground"
+										: "border-border bg-background text-foreground hover:bg-accent",
+								)}
+							>
+								<Target className="size-3.5 text-muted-foreground" />
+								<span>Lernziele</span>
+							</button>
+
+							{goalsOpen ? (
+								<div
+									data-testid="student-learning-goals-popover"
+									className="absolute right-0 top-full z-40 mt-2 w-88 max-w-[calc(100vw-2rem)] space-y-3.5 rounded-2xl border border-border bg-popover p-4 shadow-xl"
+								>
+									<div className="flex items-start justify-between gap-2">
+										<div className="space-y-0.5">
+											<p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+												Lernziele
+											</p>
+											<p className="font-title text-base font-bold tracking-tight text-foreground">
+												{topic.title}
+											</p>
+										</div>
+										<button
+											type="button"
+											aria-label="Lernziele schließen"
+											onClick={() => setGoalsOpen(false)}
+											className="rounded-full p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+										>
+											<X className="size-3.5" />
+										</button>
+									</div>
+
+									{topic.description ? (
+										<p className="text-sm leading-relaxed text-muted-foreground">
+											{topic.description}
+										</p>
+									) : null}
+
+									{topic.teacherGuidance.keyConcepts.length > 0 ? (
+										<div className="space-y-1.5">
+											<p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+												Kernbegriffe
+											</p>
+											<div className="flex flex-wrap gap-1.5">
+												{topic.teacherGuidance.keyConcepts.map((concept) => (
+													<span
+														key={concept}
+														className="inline-flex items-center rounded-full border border-border bg-background px-2.5 py-0.5 text-xs text-foreground/90"
+													>
+														{concept}
+													</span>
+												))}
+											</div>
+										</div>
+									) : null}
+
+									{goalsSummary && goalsSummary.goals.length > 0 ? (
+										<div className="space-y-1.5">
+											<p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+												Woran du arbeitest
+											</p>
+											<ul className="space-y-2">
+												{goalsSummary.goals.map((goal) => {
+													const isMastered = goalsSummary.masteredSet.has(
+														goal.id,
+													);
+													return (
+														<li
+															key={goal.id}
+															className="flex items-start gap-2 text-sm leading-snug text-foreground/90"
+														>
+															{isMastered ? (
+																<CheckCircle2
+																	className="mt-0.5 size-3.5 shrink-0 text-[#52b89a]"
+																	aria-label="Erreicht"
+																/>
+															) : (
+																<Circle
+																	className="mt-0.5 size-3.5 shrink-0 text-muted-foreground/60"
+																	aria-label="Offen"
+																/>
+															)}
+															<span
+																className={cn(
+																	isMastered
+																		? "font-medium text-foreground"
+																		: "text-muted-foreground",
+																)}
+															>
+																{goal.title}
+															</span>
+														</li>
+													);
+												})}
+											</ul>
+										</div>
+									) : null}
+								</div>
+							) : null}
+						</div>
+					) : null}
+
+					<div ref={helpPopoverRef} className="relative">
+						<button
+							type="button"
+							data-testid="student-request-help"
+							aria-expanded={helpOpen}
+							onClick={() => {
+								setHelpOpen((prev) => !prev);
+								setGoalsOpen(false);
+								setHelpError(null);
+							}}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+								helpSent && !helpOpen
+									? "border-[#52b89a]/45 bg-[#52b89a]/14 text-[#1c6b53]"
+									: "border-[#ed9a62]/70 bg-background text-[#9a4d1a] hover:bg-[#ed9a62]/12",
+							)}
+						>
+							{helpSent && !helpOpen ? (
+								<>
+									<Check className="size-3.5" />
+									<span>Hilfe gesendet</span>
+								</>
+							) : (
+								<>
+									<HandHelping className="size-3.5" />
+									<span>Hilfe anfordern</span>
+								</>
+							)}
+						</button>
+
+						{helpOpen ? (
+							<div className="absolute right-0 top-full z-40 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-popover p-4 shadow-xl">
+								<div className="flex items-start justify-between gap-2">
+									<div className="space-y-0.5">
+										<p className="text-xs font-semibold text-foreground">
+											Hilfe anfordern
+										</p>
+										<p className="text-xs leading-relaxed text-muted-foreground">
+											Deine Lehrkraft sieht sofort dein Thema und kann dir
+											direkt helfen.
+										</p>
+									</div>
+									<button
+										type="button"
+										aria-label="Schließen"
+										onClick={() => setHelpOpen(false)}
+										className="rounded-full p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+									>
+										<X className="size-3.5" />
+									</button>
+								</div>
+
+								{helpSent ? (
+									<div className="mt-3 space-y-3">
+										<div className="rounded-xl border border-[#52b89a]/40 bg-[#52b89a]/12 px-3 py-2.5 text-xs text-[#1c6b53]">
+											Deine Lehrkraft wurde benachrichtigt ✓
+										</div>
+										<div className="flex items-center justify-between gap-2">
+											<button
+												type="button"
+												onClick={() => setHelpSent(false)}
+												className="text-xs text-muted-foreground hover:text-foreground"
+											>
+												Weitere Nachricht senden
+											</button>
+											<button
+												type="button"
+												onClick={() => setHelpOpen(false)}
+												className="rounded-full border border-border bg-background px-3 py-1 text-xs text-foreground hover:bg-accent"
+											>
+												Schließen
+											</button>
+										</div>
+									</div>
+								) : (
+									<form onSubmit={handleHelpSubmit} className="mt-3 space-y-3">
+										<textarea
+											rows={3}
+											value={helpMessage}
+											onChange={(e) => setHelpMessage(e.target.value)}
+											placeholder="Wobei hängst du fest?"
+											className="w-full resize-none rounded-xl border border-input bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:border-[#ed9a62]"
+										/>
+										{helpError ? (
+											<p className="text-xs text-destructive">{helpError}</p>
+										) : null}
+										<div className="flex items-center justify-end gap-2">
+											<button
+												type="button"
+												onClick={() => setHelpOpen(false)}
+												className="rounded-full px-3 py-1.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
+											>
+												Abbrechen
+											</button>
+											<button
+												type="submit"
+												disabled={helpSubmitting}
+												className="inline-flex items-center gap-1.5 rounded-full bg-[#3cb7ba] px-3.5 py-1.5 text-xs font-medium text-[#09090b] transition-colors hover:bg-[#60d7da] disabled:opacity-50"
+											>
+												{helpSubmitting ? (
+													<>
+														<Loader2 className="size-3.5 animate-spin" />
+														<span>Sendet…</span>
+													</>
+												) : (
+													<>
+														<Send className="size-3.5" />
+														<span>Hilfe anfordern</span>
+													</>
+												)}
+											</button>
+										</div>
+									</form>
+								)}
+							</div>
+						) : null}
+					</div>
+				</div>
+			</div>
+
+			{/* Embedded Interactive Visual / Lab Drawer */}
+			{visualDrawerOpen && hasVisuals && topic ? (
+				<div
+					data-testid="student-lesson-visual-drawer"
+					className="border-b border-border bg-card/60 px-4 py-3"
+				>
+					<div className="mx-auto max-w-4xl">
+						<TopicVisualPanel
+							visualIds={topic.visualIds}
+							subjectId={topic.subjectId}
+							topicTitle={topic.title}
+							defaultExpanded
+							compact
+						/>
+					</div>
+				</div>
+			) : null}
 		</div>
 	);
 }

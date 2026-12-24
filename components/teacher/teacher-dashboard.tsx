@@ -1,34 +1,31 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-	Activity,
 	AlertTriangle,
-	BarChart3,
+	ArrowRight,
 	BookOpen,
 	Check,
 	CheckCircle2,
-	Clock,
+	ChevronDown,
 	Download,
-	Flame,
-	GraduationCap,
+	FolderPlus,
 	Lightbulb,
 	Network,
+	Plus,
 	RefreshCw,
 	RotateCcw,
 	Save,
 	Search,
-	ShieldAlert,
 	Sliders,
+	Sparkles,
 	Target,
 	UserPlus,
 	Users,
 	Webhook,
 	X,
 } from "lucide-react";
-import { useI18n } from "@/components/i18n";
 import { useSchool } from "@/components/school-context";
 import { AlertAnalysisPanel } from "@/components/teacher/alert-analysis-panel";
 import { CurriculumStudio } from "@/components/teacher/curriculum-studio";
@@ -40,22 +37,51 @@ import {
 	ALERT_SEVERITY_RANK,
 	buildLessonBriefingMarkdown,
 	computeClassMisconceptionRadar,
-	computeTopicClassMetrics,
 	DEFAULT_ALERT_HOOK_CONFIG,
+	deriveMasteredGoalIds,
+	deriveTopicGoals,
 	type AlertHookConfig,
 	type AlertSeverity,
+	type AuthUser,
+	type SchoolClass,
 	type StudentTopicProgress,
 } from "@/src/core";
 
-type TeacherTab = "overview" | "curriculum" | "students" | "hooks";
-type StudentSort = "alerts" | "progress_asc" | "progress_desc" | "name" | "minutes";
+type TeacherTab = "overview" | "curriculum" | "classes";
 
-const SEVERITY_PILL_CLASSES: Record<AlertSeverity, string> = {
-	kritisch: "border-rose-500/45 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25",
-	hoch: "border-orange-500/45 bg-orange-500/15 text-orange-400 hover:bg-orange-500/25",
-	mittel: "border-amber-500/45 bg-amber-500/15 text-amber-400 hover:bg-amber-500/25",
-	hinweis: "border-sky-500/45 bg-sky-500/15 text-sky-400 hover:bg-sky-500/25",
+type ExtendedSchoolContext = ReturnType<typeof useSchool> & {
+	authUser?: AuthUser | null;
+	createClass?: (input: {
+		name: string;
+		schoolType?: string;
+		gradeLevel?: string;
+		teacherName?: string;
+		subjectIds?: string[];
+	}) => Promise<SchoolClass | null>;
+	logout?: () => Promise<void>;
 };
+
+const SEVERITY_CHIP_CLASSES: Record<AlertSeverity, string> = {
+	kritisch: "border-[#e4706e]/45 bg-[#fff3f3] text-[#a62d2b] hover:bg-[#ffe5e5]",
+	hoch: "border-[#ed9a62]/45 bg-[#fff1e8] text-[#9a4d17] hover:bg-[#ffe3d0]",
+	mittel: "border-[#ed9a62]/35 bg-[#fff7f1] text-[#8a5111] hover:bg-[#ffebdc]",
+	hinweis: "border-[#3cb7ba]/45 bg-[#ecffff] text-[#1f5c5f] hover:bg-[#d8f7f7]",
+};
+
+function deriveStudentUsernameHint(name: string): string {
+	const first = name
+		.trim()
+		.split(/\s+/)[0]
+		?.toLowerCase()
+		.replace(/ä/g, "ae")
+		.replace(/ö/g, "oe")
+		.replace(/ü/g, "ue")
+		.replace(/ß/g, "ss")
+		.normalize("NFD")
+		.replace(/[\u0300-\u036f]/g, "")
+		.replace(/[^a-z0-9]/g, "");
+	return first || "schueler";
+}
 
 function formatMatrixCell(cell?: StudentTopicProgress): {
 	text: string;
@@ -64,56 +90,54 @@ function formatMatrixCell(cell?: StudentTopicProgress): {
 	if (!cell) {
 		return {
 			text: "—",
-			className: "border-border/40 bg-background/40 text-muted-foreground",
+			className: "border-border/60 bg-card/40 text-muted-foreground",
 		};
 	}
 	if (cell.status === "completed") {
 		return {
 			text: "100% ✓",
 			className:
-				"border-emerald-500/35 bg-emerald-500/15 text-emerald-400 font-semibold hover:bg-emerald-500/25",
+				"border-[#52b89a]/45 bg-[#ecf7f4] text-[#1c6b53] font-semibold hover:bg-[#ddf1eb]",
 		};
 	}
 	if (cell.status === "struggling") {
 		return {
 			text: `⚠ ${cell.percentComplete}%`,
 			className:
-				"border-rose-500/40 bg-rose-500/15 text-rose-400 font-semibold hover:bg-rose-500/25",
+				"border-[#e4706e]/45 bg-[#fff3f3] text-[#a62d2b] font-semibold hover:bg-[#ffe5e5]",
 		};
 	}
 	if (cell.status === "in_progress") {
 		return {
 			text: `${cell.percentComplete}%`,
 			className:
-				"border-sky-500/35 bg-sky-500/15 text-sky-400 font-medium hover:bg-sky-500/25",
+				"border-[#3cb7ba]/45 bg-[#ecffff] text-[#1f5c5f] font-medium hover:bg-[#d8f7f7]",
 		};
 	}
 	if (cell.status === "locked") {
 		return {
 			text: "—",
 			className:
-				"border-border/30 bg-background/25 text-muted-foreground/50 hover:bg-accent/40",
+				"border-border/40 bg-card/30 text-muted-foreground/50 hover:bg-card",
 		};
 	}
 	return {
 		text: "—",
-		className:
-			"border-border/50 bg-background/50 text-muted-foreground hover:bg-accent/50",
+		className: "border-border/60 bg-background text-muted-foreground hover:bg-card",
 	};
 }
 
 export function TeacherDashboard() {
-	const router = useRouter();
-	const { t } = useI18n();
+	const school = useSchool() as ExtendedSchoolContext;
 	const {
 		state,
 		overview,
 		loading,
 		error,
 		activeClass,
-		openAlerts,
+		authUser,
+		setActiveClass,
 		refresh,
-		setRole,
 		updateAlert,
 		saveTopic,
 		deleteTopic,
@@ -122,35 +146,51 @@ export function TeacherDashboard() {
 		updateHookConfig,
 		scanClass,
 		resetDemo,
-	} = useSchool();
+		createClass,
+	} = school;
 
 	const [activeTab, setActiveTab] = useState<TeacherTab>("overview");
 	const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
-	const [scanning, setScanning] = useState(false);
 	const [bannerMessage, setBannerMessage] = useState<string | null>(null);
-	const [switchingToStudent, setSwitchingToStudent] = useState(false);
 
-	// Overview heatmap subject filter
-	const [heatmapSubjectId, setHeatmapSubjectId] = useState<string>("all");
+	// TopBar Actions dropdown + modals
+	const [actionsOpen, setActionsOpen] = useState(false);
+	const actionsRef = useRef<HTMLDivElement>(null);
+	const [scanning, setScanning] = useState(false);
+	const [hooksModalOpen, setHooksModalOpen] = useState(false);
+	const [resetModalOpen, setResetModalOpen] = useState(false);
+	const [resetting, setResetting] = useState(false);
 
-	// Student tab controls & inline add-student form
+	// Overview matrix subject filter
+	const [matrixSubjectId, setMatrixSubjectId] = useState<string>("all");
+
+	// Classes tab — create class inline form
+	const [addClassOpen, setAddClassOpen] = useState(false);
+	const [newClassName, setNewClassName] = useState("");
+	const [newClassType, setNewClassType] = useState("Sekundarschule");
+	const [newClassGrade, setNewClassGrade] = useState("8. Klasse");
+	const [addingClass, setAddingClass] = useState(false);
+	const [addClassError, setAddClassError] = useState<string | null>(null);
+
+	// Classes tab — student search & add student inline form
 	const [studentQuery, setStudentQuery] = useState("");
-	const [studentSort, setStudentSort] = useState<StudentSort>("alerts");
 	const [addStudentOpen, setAddStudentOpen] = useState(false);
 	const [newStudentName, setNewStudentName] = useState("");
 	const [newStudentNote, setNewStudentNote] = useState("");
 	const [newStudentGoal, setNewStudentGoal] = useState("90");
 	const [addingStudent, setAddingStudent] = useState(false);
 	const [addStudentError, setAddStudentError] = useState<string | null>(null);
+	const [createdStudentCredentials, setCreatedStudentCredentials] = useState<{
+		name: string;
+		username: string;
+		pin: string;
+	} | null>(null);
 
 	// Hook rules draft
 	const [hookDraft, setHookDraft] = useState<AlertHookConfig>(
 		() => state?.hookConfig ?? DEFAULT_ALERT_HOOK_CONFIG,
 	);
 	const [savingHooks, setSavingHooks] = useState(false);
-	const [hooksSaved, setHooksSaved] = useState(false);
-	const [confirmReset, setConfirmReset] = useState(false);
-	const [resetting, setResetting] = useState(false);
 
 	useEffect(() => {
 		if (state?.hookConfig) {
@@ -158,31 +198,117 @@ export function TeacherDashboard() {
 		}
 	}, [state?.hookConfig]);
 
+	// Close Actions menu on outside click or Escape
+	useEffect(() => {
+		if (!actionsOpen) return;
+		const onClickOutside = (event: MouseEvent) => {
+			if (actionsRef.current && !actionsRef.current.contains(event.target as Node)) {
+				setActionsOpen(false);
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setActionsOpen(false);
+		};
+		window.addEventListener("mousedown", onClickOutside);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("mousedown", onClickOutside);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [actionsOpen]);
+
+	const activeClassId = activeClass?.id ?? state?.activeClassId ?? "";
+
+	const studentCountByClass = useMemo(() => {
+		const map = new Map<string, number>();
+		for (const stu of state?.students ?? []) {
+			map.set(stu.classId, (map.get(stu.classId) ?? 0) + 1);
+		}
+		return map;
+	}, [state?.students]);
+
+	const topicCountByClass = useMemo(() => {
+		const map = new Map<string, number>();
+		for (const top of state?.topics ?? []) {
+			map.set(top.classId, (map.get(top.classId) ?? 0) + 1);
+		}
+		return map;
+	}, [state?.topics]);
+
+	const classStudents = useMemo(() => {
+		if (!state) return [];
+		return state.students.filter((s) => !activeClassId || s.classId === activeClassId);
+	}, [state, activeClassId]);
+
+	const classStudentIdSet = useMemo(
+		() => new Set(classStudents.map((s) => s.id)),
+		[classStudents],
+	);
+
 	const classTopics = useMemo(() => {
 		if (!state) return [];
-		const cid = activeClass?.id ?? state.activeClassId;
 		return state.topics
-			.filter((topic) => !cid || topic.classId === cid)
+			.filter((t) => !activeClassId || t.classId === activeClassId)
 			.sort((a, b) => a.order - b.order);
-	}, [state, activeClass]);
+	}, [state, activeClassId]);
+
+	const classAlerts = useMemo(() => {
+		if (!state) return [];
+		return state.alerts.filter((a) => classStudentIdSet.has(a.studentId));
+	}, [state, classStudentIdSet]);
+
+	const classOpenAlerts = useMemo(
+		() => classAlerts.filter((a) => a.status === "open"),
+		[classAlerts],
+	);
 
 	const subjectById = useMemo(
 		() => new Map((state?.subjects ?? []).map((s) => [s.id, s])),
 		[state?.subjects],
 	);
 
+	// Subjects present in this class for cleaner matrix filters
+	const classSubjects = useMemo(() => {
+		if (!state) return [];
+		const used = new Set(classTopics.map((t) => t.subjectId));
+		const filtered = state.subjects.filter((s) => used.has(s.id));
+		return filtered.length > 0 ? filtered : state.subjects;
+	}, [state, classTopics]);
+
 	const visibleMatrixTopics = useMemo(() => {
-		if (heatmapSubjectId === "all") return classTopics;
-		return classTopics.filter((topic) => topic.subjectId === heatmapSubjectId);
-	}, [classTopics, heatmapSubjectId]);
+		if (matrixSubjectId === "all") return classTopics;
+		return classTopics.filter((t) => t.subjectId === matrixSubjectId);
+	}, [classTopics, matrixSubjectId]);
+
+	// Total achieved curriculum goals across the active class
+	const goalPulse = useMemo(() => {
+		let mastered = 0;
+		let total = 0;
+		for (const stu of classStudents) {
+			const row = overview?.matrix[stu.id] ?? {};
+			for (const topic of classTopics) {
+				const goals = deriveTopicGoals(topic);
+				total += goals.length;
+				const progress = row[topic.id];
+				const override = stu.topicOverrides[topic.id];
+				if (progress) {
+					mastered += deriveMasteredGoalIds({
+						topic,
+						goals,
+						progress,
+						override,
+					}).length;
+				} else if (override?.completedGoalIds?.length) {
+					const valid = new Set(goals.map((g) => g.id));
+					mastered += override.completedGoalIds.filter((id) => valid.has(id)).length;
+				}
+			}
+		}
+		return { mastered, total };
+	}, [classStudents, classTopics, overview]);
 
 	const misconceptionClusters = useMemo(
 		() => (state && overview ? computeClassMisconceptionRadar(state, overview) : []),
-		[state, overview],
-	);
-
-	const topicMetrics = useMemo(
-		() => (state && overview ? computeTopicClassMetrics(state, overview) : []),
 		[state, overview],
 	);
 
@@ -191,74 +317,80 @@ export function TeacherDashboard() {
 		[state?.students, selectedStudentId],
 	);
 
-	const filteredStudents = useMemo(() => {
-		if (!state) return [];
-		const cid = activeClass?.id ?? state.activeClassId;
+	// Count active threads per student
+	const threadCountByStudent = useMemo(() => {
+		const counts = new Map<string, Set<string>>();
+		if (!state) return new Map<string, number>();
+		for (const link of Object.values(state.sessionLinks)) {
+			const set = counts.get(link.studentId) ?? new Set<string>();
+			set.add(link.chatId);
+			counts.set(link.studentId, set);
+		}
+		const result = new Map<string, number>();
+		for (const [sid, set] of counts.entries()) {
+			result.set(sid, set.size);
+		}
+		return result;
+	}, [state]);
+
+	const rosterStudents = useMemo(() => {
 		const summaryById = new Map(
 			(overview?.students ?? []).map((s) => [s.studentId, s]),
 		);
 		const q = studentQuery.trim().toLowerCase();
-
-		return state.students
-			.filter((s) => (!cid || s.classId === cid) && (!q || s.name.toLowerCase().includes(q)))
-			.map((student) => {
-				const summary = summaryById.get(student.id);
-				const matrixRow = overview?.matrix[student.id] ?? {};
-				const cells = Object.values(matrixRow);
-				const accCells = cells.filter((c) => c.accuracy !== null);
-				const avgAccuracy =
-					accCells.length > 0
-						? Math.round(
-								(accCells.reduce((sum, c) => sum + (c.accuracy ?? 0), 0) /
-									accCells.length) *
-									100,
-							)
-						: null;
-				const confCells = cells.filter((c) => c.avgConfidence !== null);
-				const avgConfidence =
-					confCells.length > 0
-						? confCells.reduce((sum, c) => sum + (c.avgConfidence ?? 0), 0) /
-							confCells.length
-						: null;
-				return { student, summary, avgAccuracy, avgConfidence };
-			})
+		return classStudents
+			.filter((s) => !q || s.name.toLowerCase().includes(q))
+			.map((student) => ({
+				student,
+				summary: summaryById.get(student.id),
+				threadCount: threadCountByStudent.get(student.id) ?? 0,
+			}))
 			.sort((a, b) => {
-				if (studentSort === "alerts") {
-					const sevA = a.summary?.highestAlertSeverity
-						? ALERT_SEVERITY_RANK[a.summary.highestAlertSeverity]
-						: 0;
-					const sevB = b.summary?.highestAlertSeverity
-						? ALERT_SEVERITY_RANK[b.summary.highestAlertSeverity]
-						: 0;
-					if (sevB !== sevA) return sevB - sevA;
-					const countDiff = (b.summary?.openAlertCount ?? 0) - (a.summary?.openAlertCount ?? 0);
-					if (countDiff !== 0) return countDiff;
-					return (a.summary?.averageProgressPercent ?? 0) - (b.summary?.averageProgressPercent ?? 0);
-				}
-				if (studentSort === "progress_asc") {
-					return (a.summary?.averageProgressPercent ?? 0) - (b.summary?.averageProgressPercent ?? 0);
-				}
-				if (studentSort === "progress_desc") {
-					return (b.summary?.averageProgressPercent ?? 0) - (a.summary?.averageProgressPercent ?? 0);
-				}
-				if (studentSort === "minutes") {
-					return (b.summary?.activeMinutes ?? 0) - (a.summary?.activeMinutes ?? 0);
-				}
+				const sevA = a.summary?.highestAlertSeverity
+					? ALERT_SEVERITY_RANK[a.summary.highestAlertSeverity]
+					: 0;
+				const sevB = b.summary?.highestAlertSeverity
+					? ALERT_SEVERITY_RANK[b.summary.highestAlertSeverity]
+					: 0;
+				if (sevB !== sevA) return sevB - sevA;
+				const countDiff = (b.summary?.openAlertCount ?? 0) - (a.summary?.openAlertCount ?? 0);
+				if (countDiff !== 0) return countDiff;
 				return a.student.name.localeCompare(b.student.name, "de");
 			});
-	}, [state, activeClass, overview, studentQuery, studentSort]);
+	}, [classStudents, overview, studentQuery, threadCountByStudent]);
+
+	const kpis = overview?.kpis ?? {
+		totalStudents: classStudents.length,
+		activeStudents: 0,
+		averageProgressPercent: 0,
+		openAlertsCount: classOpenAlerts.length,
+		criticalAlertsCount: classOpenAlerts.filter((a) => a.severity === "kritisch").length,
+		completedModulesCount: 0,
+	};
+
+	const isEmptyClass = classStudents.length === 0 || classTopics.length === 0;
+	const isFreshStartClass =
+		!isEmptyClass && kpis.activeStudents === 0 && kpis.averageProgressPercent === 0;
+
+	const handleSelectClass = async (classId: string) => {
+		setSelectedStudentId(null);
+		setMatrixSubjectId("all");
+		setCreatedStudentCredentials(null);
+		await setActiveClass(classId);
+	};
 
 	const handleScanClass = async () => {
+		setActionsOpen(false);
 		setScanning(true);
 		setBannerMessage(null);
 		try {
 			const result = await scanClass();
 			if (result) {
 				setBannerMessage(
-					`Analyse abgeschlossen: ${result.scanned} Sitzungen geprüft, ${result.alertsCreatedOrUpdated} Diagnose-Hinweise aktuell.`,
+					`Analyse abgeschlossen: ${result.scanned} Sitzungen geprüft, ${result.alertsCreatedOrUpdated} Hinweise aktuell.`,
 				);
 			} else {
-				setBannerMessage("Klassenanalyse abgeschlossen — Frühwarnungen aktualisiert.");
+				setBannerMessage("Klassenanalyse abgeschlossen.");
 			}
 		} finally {
 			setScanning(false);
@@ -266,6 +398,7 @@ export function TeacherDashboard() {
 	};
 
 	const handleDownloadBriefing = () => {
+		setActionsOpen(false);
 		if (!state || !overview) return;
 		const markdown = buildLessonBriefingMarkdown(state, overview, new Date());
 		const classSlug = (overview.classId || state.activeClassId || "klasse").replace(
@@ -282,7 +415,61 @@ export function TeacherDashboard() {
 		anchor.click();
 		anchor.remove();
 		URL.revokeObjectURL(url);
-		setBannerMessage(`Klassenbericht „${filename}“ wurde heruntergeladen.`);
+		setBannerMessage(`Klassenbericht „${filename}“ wurde exportiert.`);
+	};
+
+	const handleCreateClass = async (event: React.FormEvent) => {
+		event.preventDefault();
+		const trimmedName = newClassName.trim();
+		if (!trimmedName) {
+			setAddClassError("Bitte gib einen Klassennamen ein.");
+			return;
+		}
+		setAddingClass(true);
+		setAddClassError(null);
+		try {
+			const payload = {
+				name: trimmedName,
+				schoolType: newClassType.trim() || "Sekundarschule",
+				gradeLevel: newClassGrade.trim() || "8. Klasse",
+				teacherName: authUser?.displayName || activeClass?.teacherName || "Lehrkraft",
+			};
+
+			let created: SchoolClass | null = null;
+			if (typeof createClass === "function") {
+				created = await createClass(payload);
+			} else {
+				const res = await fetch("/api/school/classes", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(payload),
+				});
+				const data = (await res.json().catch(() => null)) as {
+					schoolClass?: SchoolClass;
+					class?: SchoolClass;
+					error?: string;
+				} | null;
+				if (!res.ok) {
+					setAddClassError(data?.error ?? "Klasse konnte nicht erstellt werden.");
+					return;
+				}
+				created = data?.schoolClass ?? data?.class ?? null;
+				await refresh();
+			}
+
+			if (created) {
+				await setActiveClass(created.id);
+			}
+			setNewClassName("");
+			setAddClassOpen(false);
+			setBannerMessage(`Klasse „${created?.name ?? trimmedName}“ wurde erstellt.`);
+		} catch (err) {
+			setAddClassError(
+				err instanceof Error ? err.message : "Netzwerkfehler beim Erstellen der Klasse.",
+			);
+		} finally {
+			setAddingClass(false);
+		}
 	};
 
 	const handleAddStudent = async (event: React.FormEvent) => {
@@ -301,25 +488,42 @@ export function TeacherDashboard() {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					name: trimmedName,
-					classId: activeClass?.id ?? state?.activeClassId,
+					classId: activeClassId || undefined,
 					teacherNote: newStudentNote.trim(),
-					weeklyGoalMinutes: Number.isFinite(parsedGoal) && parsedGoal > 0 ? parsedGoal : 90,
+					weeklyGoalMinutes:
+						Number.isFinite(parsedGoal) && parsedGoal > 0 ? parsedGoal : 90,
 				}),
 			});
 			const data = (await res.json().catch(() => null)) as {
 				student?: { name: string };
+				credentials?: { username?: string; pin?: string };
+				username?: string;
+				pin?: string;
 				error?: string;
 			} | null;
 			if (!res.ok) {
-				setAddStudentError(data?.error ?? "Schülerin/Schüler konnte nicht hinzugefügt werden.");
+				setAddStudentError(
+					data?.error ?? "Schülerin/Schüler konnte nicht hinzugefügt werden.",
+				);
 				return;
 			}
 			await refresh();
+			const studentDisplayName = data?.student?.name ?? trimmedName;
+			const generatedUsername =
+				data?.credentials?.username ??
+				data?.username ??
+				deriveStudentUsernameHint(studentDisplayName);
+			const generatedPin = data?.credentials?.pin ?? data?.pin ?? "1234";
+
+			setCreatedStudentCredentials({
+				name: studentDisplayName,
+				username: generatedUsername,
+				pin: generatedPin,
+			});
 			setNewStudentName("");
 			setNewStudentNote("");
 			setNewStudentGoal("90");
 			setAddStudentOpen(false);
-			setBannerMessage(`„${data?.student?.name ?? trimmedName}“ wurde erfolgreich zur Klasse hinzugefügt.`);
 		} catch (err) {
 			setAddStudentError(
 				err instanceof Error ? err.message : "Netzwerkfehler beim Hinzufügen.",
@@ -329,24 +533,15 @@ export function TeacherDashboard() {
 		}
 	};
 
-	const handleSwitchToStudentView = async () => {
-		setSwitchingToStudent(true);
-		try {
-			await setRole("student");
-			router.push("/lernen");
-		} finally {
-			setSwitchingToStudent(false);
-		}
-	};
-
 	const handleSaveHooks = async (event: React.FormEvent) => {
 		event.preventDefault();
 		setSavingHooks(true);
-		setHooksSaved(false);
 		try {
-			await updateHookConfig(hookDraft);
-			setHooksSaved(true);
-			window.setTimeout(() => setHooksSaved(false), 3000);
+			const ok = await updateHookConfig(hookDraft);
+			if (ok) {
+				setHooksModalOpen(false);
+				setBannerMessage("Frühwarn-Regeln wurden gespeichert.");
+			}
 		} finally {
 			setSavingHooks(false);
 		}
@@ -356,132 +551,172 @@ export function TeacherDashboard() {
 		setResetting(true);
 		try {
 			await resetDemo();
-			setConfirmReset(false);
+			setResetModalOpen(false);
 			setSelectedStudentId(null);
-			setBannerMessage("Demo-Klasse wurde erfolgreich auf den Ausgangszustand zurückgesetzt.");
+			setBannerMessage("Demo-Daten wurden auf den Ausgangszustand zurückgesetzt.");
 		} finally {
 			setResetting(false);
 		}
 	};
 
-	const kpis = overview?.kpis ?? {
-		totalStudents: state?.students.length ?? 0,
-		activeStudents: 0,
-		averageProgressPercent: 0,
-		openAlertsCount: openAlerts.length,
-		criticalAlertsCount: openAlerts.filter((a) => a.severity === "kritisch").length,
-		completedModulesCount: 0,
-	};
-
 	return (
 		<div className="flex h-full min-h-0 flex-1 flex-col bg-background text-foreground">
+			{/* Ultra-Clean Top Bar */}
 			<TopBar>
-				<div className="flex min-w-0 items-center gap-2.5">
-					<h1 className="shrink-0 whitespace-nowrap font-title text-2xl tracking-tight text-foreground xl:text-3xl">
-						{t("teacher.cockpit")}
+				<div className="flex min-w-0 items-center gap-3">
+					<h1 className="shrink-0 whitespace-nowrap font-title text-2xl font-bold tracking-tight text-foreground">
+						Lehrer-Cockpit
 					</h1>
-					{activeClass ? (
-						<span className="hidden shrink-0 whitespace-nowrap rounded-full border border-border bg-card px-2.5 py-0.5 font-ui text-xs text-muted-foreground md:inline-flex">
-							{activeClass.name}
-							{activeClass.teacherName ? (
-								<span className="hidden 2xl:inline"> · {activeClass.teacherName}</span>
-							) : null}
-						</span>
+
+					{state && state.classes.length > 0 ? (
+						<label className="relative inline-flex items-center">
+							<span className="sr-only">Klasse wählen</span>
+							<select
+								data-testid="teacher-class-selector"
+								aria-label="Klasse wählen"
+								value={activeClassId}
+								onChange={(e) => void handleSelectClass(e.target.value)}
+								className="h-9 max-w-[240px] cursor-pointer appearance-none rounded-full border border-border bg-card py-0 pl-3.5 pr-8 font-ui text-xs font-medium leading-none text-foreground transition-colors hover:bg-accent"
+							>
+								{state.classes.map((cls) => {
+									const count = studentCountByClass.get(cls.id) ?? 0;
+									return (
+										<option key={cls.id} value={cls.id}>
+											{cls.name} ({count === 0 ? "0 · Leer" : count})
+										</option>
+									);
+								})}
+							</select>
+							<ChevronDown
+								className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
+								aria-hidden="true"
+							/>
+						</label>
 					) : null}
 				</div>
 
-				<div className="ml-auto flex shrink-0 items-center gap-1.5">
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={!state || !overview}
-						onClick={handleDownloadBriefing}
-						data-testid="download-briefing-btn"
-						title="Klassen- & Unterrichtsbericht als Markdown herunterladen"
-						className="font-ui text-xs"
+				{/* Right: ONLY 2 controls */}
+				<div className="ml-auto flex shrink-0 items-center gap-2">
+					<Link
+						href="/wissensgraph"
+						className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-background px-3.5 font-ui text-xs font-medium text-muted-foreground transition-colors hover:bg-card hover:text-foreground"
 					>
-						<Download className="size-3.5" />
-						<span className="hidden lg:inline">Bericht (.md)</span>
-					</Button>
+						<Network className="size-3.5" />
+						<span className="hidden sm:inline">Wissensgraph</span>
+					</Link>
 
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={scanning || loading}
-						onClick={handleScanClass}
-						title="Alle Lernsitzungen der Klasse jetzt auf Schwierigkeiten analysieren"
-						className="font-ui text-xs"
-					>
-						<RefreshCw className={`size-3.5 ${scanning ? "animate-spin" : ""}`} />
-						<span className="hidden md:inline">Analysieren</span>
-					</Button>
+					<div ref={actionsRef} className="relative">
+						<button
+							type="button"
+							data-testid="teacher-actions-menu"
+							aria-expanded={actionsOpen}
+							aria-haspopup="menu"
+							onClick={() => setActionsOpen((prev) => !prev)}
+							className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-card px-4 font-ui text-xs font-semibold text-foreground transition-colors hover:bg-accent"
+						>
+							<span>Aktionen</span>
+							<ChevronDown
+								className={`size-3.5 transition-transform ${actionsOpen ? "rotate-180" : ""}`}
+							/>
+						</button>
 
-					<Button asChild variant="outline" size="sm" className="font-ui text-xs">
-						<Link href="/wissensgraph">
-							<Network className="size-3.5" />
-							<span className="hidden sm:inline">Wissensgraph</span>
-						</Link>
-					</Button>
+						{actionsOpen ? (
+							<div
+								role="menu"
+								className="absolute right-0 z-40 mt-2 w-64 overflow-hidden rounded-2xl border border-border bg-background p-1.5 shadow-xl"
+							>
+								<button
+									type="button"
+									role="menuitem"
+									disabled={scanning || loading}
+									onClick={() => void handleScanClass()}
+									className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-prose text-sm text-foreground disabled:opacity-50"
+								>
+									<RefreshCw
+										className={`size-4 text-[#297679] ${scanning ? "animate-spin" : ""}`}
+									/>
+									<span>Klasse jetzt analysieren</span>
+								</button>
 
-					<Button
-						type="button"
-						size="sm"
-						disabled={switchingToStudent}
-						onClick={handleSwitchToStudentView}
-						className="font-ui text-xs"
-					>
-						<GraduationCap className="size-3.5" />
-						<span className="hidden sm:inline">Schüler-Ansicht</span>
-					</Button>
+								<button
+									type="button"
+									role="menuitem"
+									disabled={!state || !overview}
+									onClick={handleDownloadBriefing}
+									data-testid="download-briefing-btn"
+									className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-prose text-sm text-foreground disabled:opacity-50"
+								>
+									<Download className="size-4 text-[#297679]" />
+									<span>Klassenbericht exportieren (.md)</span>
+								</button>
+
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => {
+										setActionsOpen(false);
+										setHooksModalOpen(true);
+									}}
+									className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-prose text-sm text-foreground"
+								>
+									<Sliders className="size-4 text-[#ed9a62]" />
+									<span>Frühwarn-Regeln anpassen…</span>
+								</button>
+
+								<div className="my-1 border-t border-border" />
+
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => {
+										setActionsOpen(false);
+										setResetModalOpen(true);
+									}}
+									className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left font-prose text-sm text-[#a62d2b]"
+								>
+									<RotateCcw className="size-4" />
+									<span>Demo-Daten zurücksetzen</span>
+								</button>
+							</div>
+						) : null}
+					</div>
 				</div>
 			</TopBar>
 
-			{/* Navigation tabs */}
+			{/* ONLY 3 Calm Navigation Tabs */}
 			<nav
-				aria-label="Lehrer-Cockpit Bereiche"
-				className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-card/40 px-5"
+				aria-label="Lehrer-Cockpit Navigation"
+				className="flex shrink-0 items-center gap-2 border-b border-border bg-background px-6 py-2.5"
 			>
-				<TabButton
+				<CalmTabButton
 					testId="teacher-tab-overview"
 					active={activeTab === "overview"}
 					onClick={() => setActiveTab("overview")}
-					icon={<ShieldAlert className="size-3.5" />}
-					label="Übersicht & Frühwarnung"
-					badge={kpis.openAlertsCount > 0 ? String(kpis.openAlertsCount) : undefined}
-					badgeTone={kpis.criticalAlertsCount > 0 ? "danger" : "default"}
+					label="Übersicht"
+					badge={classOpenAlerts.length > 0 ? String(classOpenAlerts.length) : undefined}
+					badgeTone={classOpenAlerts.length > 0 ? "danger" : "neutral"}
 				/>
-				<TabButton
+				<CalmTabButton
 					testId="teacher-tab-curriculum"
 					active={activeTab === "curriculum"}
 					onClick={() => setActiveTab("curriculum")}
-					icon={<BookOpen className="size-3.5" />}
-					label="Lernpläne & Themen"
+					label="Lehrplan"
 					badge={state ? String(classTopics.length) : undefined}
 				/>
-				<TabButton
-					testId="teacher-tab-students"
-					active={activeTab === "students"}
-					onClick={() => setActiveTab("students")}
-					icon={<Users className="size-3.5" />}
-					label="Schüler:innen"
-					badge={state ? String(kpis.totalStudents) : undefined}
-				/>
-				<TabButton
-					testId="teacher-tab-hooks"
-					active={activeTab === "hooks"}
-					onClick={() => setActiveTab("hooks")}
-					icon={<Sliders className="size-3.5" />}
-					label="Frühwarn-Regeln"
+				<CalmTabButton
+					testId="teacher-tab-classes"
+					active={activeTab === "classes"}
+					onClick={() => setActiveTab("classes")}
+					label="Klassen"
+					badge={state ? String(state.classes.length) : undefined}
 				/>
 			</nav>
 
 			{/* Main scrollable body */}
-			<main className="flex-1 overflow-y-auto px-5 py-6">
-				<div className="mx-auto max-w-7xl space-y-6">
+			<main className="flex-1 overflow-y-auto px-6 py-6">
+				<div className="mx-auto max-w-6xl space-y-6">
 					{bannerMessage ? (
-						<div className="flex items-center justify-between gap-3 rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-4 py-2.5 font-prose text-sm text-emerald-400">
+						<div className="flex items-center justify-between gap-3 rounded-2xl border border-[#52b89a]/40 bg-[#ecf7f4] px-4 py-3 font-prose text-sm font-medium text-[#1c6b53]">
 							<span className="inline-flex items-center gap-2">
 								<CheckCircle2 className="size-4 shrink-0" />
 								{bannerMessage}
@@ -497,281 +732,379 @@ export function TeacherDashboard() {
 					) : null}
 
 					{error ? (
-						<div className="rounded-lg border border-rose-500/40 bg-rose-500/12 px-4 py-3 font-prose text-sm text-rose-400">
+						<div className="rounded-2xl border border-[#e4706e]/45 bg-[#fff3f3] px-4 py-3 font-prose text-sm text-[#a62d2b]">
 							Fehler beim Laden der Klassendaten: {error}
 						</div>
 					) : null}
 
 					{loading && !state ? (
-						<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-							{[1, 2, 3, 4].map((n) => (
-								<div
-									key={n}
-									className="h-24 animate-pulse rounded-lg border border-border bg-card"
-								/>
-							))}
-						</div>
+						<div className="h-36 animate-pulse rounded-3xl bg-card" />
 					) : null}
 
+					{/* TAB 1: ÜBERSICHT */}
 					{state && activeTab === "overview" ? (
-						<>
-							{/* 4 KPI cards */}
-							<div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-								<KpiCard
-									icon={<Users className="size-4 text-sky-400" />}
-									label="Aktive Schüler:innen"
-									value={`${kpis.activeStudents} / ${kpis.totalStudents}`}
-									sublabel="Mit Lernaktivität im Kurs"
-								/>
-								<KpiCard
-									icon={<Activity className="size-4 text-emerald-400" />}
-									label="Ø Klassenfortschritt"
-									value={`${kpis.averageProgressPercent} %`}
-									progress={kpis.averageProgressPercent}
-								/>
-								<KpiCard
-									icon={
-										<AlertTriangle
-											className={`size-4 ${
-												kpis.criticalAlertsCount > 0 ? "text-rose-400" : "text-amber-400"
-											}`}
-										/>
-									}
-									label="Offene Warnungen"
-									value={String(kpis.openAlertsCount)}
-									highlight={
-										kpis.criticalAlertsCount > 0
-											? `${kpis.criticalAlertsCount} kritisch`
-											: kpis.openAlertsCount === 0
-												? "Alles im grünen Bereich"
-												: "Zur Prüfung bereit"
-									}
-									highlightDanger={kpis.criticalAlertsCount > 0}
-								/>
-								<KpiCard
-									icon={<CheckCircle2 className="size-4 text-emerald-400" />}
-									label="Abgeschlossene Module"
-									value={String(kpis.completedModulesCount)}
-									sublabel={`Über ${classTopics.length} Themen hinweg`}
-								/>
-							</div>
-
-							{/* Class Progress Matrix (Heatmap) */}
-							<section className="space-y-3 rounded-lg border border-border bg-card p-4">
-								<div className="flex flex-wrap items-center justify-between gap-2">
+						<div className="space-y-7">
+							{/* Warm stone-beige Class Pulse Banner with 3 clear numbers */}
+							<section className="rounded-3xl bg-card p-6">
+								<div className="flex flex-wrap items-baseline justify-between gap-2 pb-4">
 									<div>
-										<h2 className="font-prose text-base font-semibold text-foreground">
-											Klassen-Fortschrittsmatrix
+										<h2 className="font-title text-xl font-bold text-foreground">
+											{activeClass?.name ?? "Klassen-Puls"}
 										</h2>
-										<p className="font-prose text-xs text-muted-foreground">
-											Klicke auf eine Zelle, um Lernprofil, Differenzierung und Tutor-Impulse zu öffnen.
+										<p className="font-prose text-sm text-muted-foreground">
+											{[activeClass?.schoolType, activeClass?.gradeLevel, activeClass?.teacherName]
+												.filter(Boolean)
+												.join(" · ")}
 										</p>
 									</div>
-									<div className="flex flex-wrap items-center gap-3 font-ui text-[11px] text-muted-foreground">
-										<span className="inline-flex items-center gap-1">
-											<span className="size-2 rounded-sm bg-emerald-500" />
-											Abgeschlossen
+									{kpis.averageProgressPercent > 0 ? (
+										<span className="rounded-full bg-background px-3 py-1 font-ui text-xs font-semibold text-foreground shadow-xs">
+											Ø Fortschritt {kpis.averageProgressPercent} %
 										</span>
-										<span className="inline-flex items-center gap-1">
-											<span className="size-2 rounded-sm bg-sky-500" />
-											In Arbeit
-										</span>
-										<span className="inline-flex items-center gap-1">
-											<span className="size-2 rounded-sm bg-rose-500" />
-											Unterstützung nötig
-										</span>
-									</div>
+									) : null}
 								</div>
 
-								{/* Subject filter pills */}
-								<div
-									className="flex flex-wrap items-center gap-1.5"
-									role="group"
-									aria-label="Fächer-Filter für Fortschrittsmatrix"
-								>
-									<button
-										type="button"
-										aria-pressed={heatmapSubjectId === "all"}
-										onClick={() => setHeatmapSubjectId("all")}
-										className={[
-											"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-ui text-xs transition-colors",
-											heatmapSubjectId === "all"
-												? "border-foreground/40 bg-accent font-medium text-foreground"
-												: "border-border/70 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-										].join(" ")}
-									>
-										Alle Fächer
-									</button>
-									{state.subjects.map((subject) => {
-										const active = heatmapSubjectId === subject.id;
-										return (
-											<button
-												key={subject.id}
-												type="button"
-												aria-pressed={active}
-												onClick={() => setHeatmapSubjectId(subject.id)}
-												className={[
-													"inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-ui text-xs transition-colors",
-													active
-														? "border-foreground/40 bg-accent font-medium text-foreground"
-														: "border-border/70 bg-background/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-												].join(" ")}
-											>
-												<span
-													className="size-2 shrink-0 rounded-full"
-													style={{ backgroundColor: `hsl(${subject.hue} 70% 55%)` }}
-												/>
-												<span>{subject.name}</span>
-											</button>
-										);
-									})}
-								</div>
-
-								<div className="overflow-x-auto">
-									<table className="w-full border-collapse text-left">
-										<thead>
-											<tr className="border-b border-border">
-												<th className="sticky left-0 z-10 min-w-[164px] max-w-[180px] bg-card py-2.5 pr-3 font-ui text-xs font-medium text-muted-foreground">
-													Schüler:in
-												</th>
-												{visibleMatrixTopics.map((topic) => {
-													const subject = subjectById.get(topic.subjectId);
-													return (
-														<th
-															key={topic.id}
-															className="max-w-[116px] px-1.5 py-2.5 align-bottom font-ui text-xs font-normal text-muted-foreground"
-														>
-															<div className="flex items-center gap-1.5">
-																<span
-																	className="size-2 shrink-0 rounded-full"
-																	style={{
-																		backgroundColor: `hsl(${subject?.hue ?? 215} 70% 55%)`,
-																	}}
-																/>
-																<span className="truncate font-medium text-foreground/90">
-																	{subject?.shortCode ?? "—"}
-																</span>
-															</div>
-															<div
-																className="mt-0.5 max-w-[116px] truncate font-prose text-xs leading-tight text-muted-foreground"
-																title={topic.title}
-															>
-																{topic.title}
-															</div>
-														</th>
-													);
-												})}
-											</tr>
-										</thead>
-										<tbody className="divide-y divide-border/50">
-											{(overview?.students ?? []).map((stu) => (
-												<tr key={stu.studentId} className="hover:bg-accent/25">
-													<td className="sticky left-0 z-10 bg-card py-2.5 pr-3">
-														<button
-															type="button"
-															onClick={() => setSelectedStudentId(stu.studentId)}
-															className="flex w-full items-center gap-2.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-accent"
-														>
-															<span
-																className="flex size-7 shrink-0 items-center justify-center rounded-full font-ui text-xs font-semibold text-white"
-																style={{
-																	backgroundColor: `hsl(${stu.avatarHue} 62% 42%)`,
-																}}
-															>
-																{stu.initials}
-															</span>
-															<div className="min-w-0">
-																<p className="truncate font-prose text-sm font-medium text-foreground">
-																	{stu.name}
-																</p>
-																<p className="font-ui text-[11px] text-muted-foreground">
-																	Ø {stu.averageProgressPercent}% · {stu.activeMinutes} Min.
-																</p>
-															</div>
-														</button>
-													</td>
-													{visibleMatrixTopics.map((topic) => {
-														const cell = overview?.matrix[stu.studentId]?.[topic.id];
-														const formatted = formatMatrixCell(cell);
-														return (
-															<td key={topic.id} className="max-w-[116px] px-1.5 py-2">
-																<button
-																	type="button"
-																	onClick={() => setSelectedStudentId(stu.studentId)}
-																	title={`${stu.name} — ${topic.title}`}
-																	className={`flex h-9 w-full items-center justify-center rounded-md border font-ui text-xs transition-colors ${formatted.className}`}
-																>
-																	{formatted.text}
-																</button>
-															</td>
-														);
-													})}
-												</tr>
-											))}
-										</tbody>
-									</table>
+								<div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+									<PulseStatCard
+										label="Lernende aktiv"
+										value={`${kpis.activeStudents} / ${classStudents.length}`}
+										hint={
+											classStudents.length === 0
+												? "Noch keine Schüler:innen angelegt"
+												: kpis.activeStudents === classStudents.length
+													? "Alle Lernenden im Kurs aktiv"
+													: "Mit gestarteter Lernsitzung"
+										}
+										accent="teal"
+									/>
+									<PulseStatCard
+										label="Offene Hinweise"
+										value={String(classOpenAlerts.length)}
+										hint={
+											classOpenAlerts.length === 0
+												? "Alles im ruhigen Bereich"
+												: `${classOpenAlerts.filter((a) => a.severity === "kritisch").length} kritisch · sofort prüfbar`
+										}
+										accent={classOpenAlerts.length > 0 ? "rose" : "sage"}
+									/>
+									<PulseStatCard
+										label="Erreichte Lernziele"
+										value={`${goalPulse.mastered} / ${goalPulse.total}`}
+										hint={
+											goalPulse.total > 0
+												? `${Math.round((goalPulse.mastered / goalPulse.total) * 100)} % der Klassen-Lernziele`
+												: "Noch keine Lernziele definiert"
+										}
+										accent="sage"
+										progress={
+											goalPulse.total > 0
+												? Math.round((goalPulse.mastered / goalPulse.total) * 100)
+												: undefined
+										}
+									/>
 								</div>
 							</section>
 
-							{/* Fehlvorstellungs-Radar & Themen-Puls */}
-							<div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-								<section
-									data-testid="misconception-radar-card"
-									className="space-y-3 rounded-lg border border-border bg-card p-4 xl:col-span-7"
-								>
-									<div className="flex items-start justify-between gap-2">
+							{/* Empty Class Onboarding (e.g. Klasse 7a) */}
+							{isEmptyClass ? (
+								<section className="rounded-3xl bg-card p-8 text-center">
+									<div className="mx-auto flex max-w-lg flex-col items-center gap-3">
+										<span className="flex size-12 items-center justify-center rounded-full bg-[#ecffff] text-[#297679]">
+											<Sparkles className="size-6" />
+										</span>
+										<h3 className="font-title text-2xl font-bold text-foreground">
+											{activeClass?.name ?? "Diese Klasse"} ist bereit für den Start
+										</h3>
+										<p className="font-prose text-sm leading-relaxed text-muted-foreground">
+											{classStudents.length === 0 && classTopics.length === 0
+												? "Lege deine ersten Schüler:innen an und erstelle ein erstes Thema im Lehrplan — danach können alle direkt starten."
+												: classStudents.length === 0
+													? "Dein Lehrplan steht bereit. Füge jetzt die ersten Schüler:innen hinzu, damit sie sich anmelden können."
+													: "Deine Schüler:innen sind angelegt. Erstelle jetzt das erste Thema mit Lernzielen im Lehrplan."}
+										</p>
+
+										<div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+											<button
+												type="button"
+												onClick={() => {
+													setActiveTab("classes");
+													setAddStudentOpen(true);
+												}}
+												className="inline-flex items-center gap-2 rounded-full bg-[#297679] px-5 py-2.5 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
+											>
+												<UserPlus className="size-4" />
+												+ Erste Schüler:innen anlegen
+											</button>
+											<button
+												type="button"
+												onClick={() => setActiveTab("curriculum")}
+												className="inline-flex items-center gap-2 rounded-full border border-[#ed9a62]/50 bg-[#fff1e8] px-5 py-2.5 font-ui text-xs font-semibold text-[#9a4d17] transition-colors hover:bg-[#ffe4d1]"
+											>
+												<BookOpen className="size-4" />
+												+ Erstes Thema im Lehrplan erstellen
+											</button>
+										</div>
+									</div>
+								</section>
+							) : null}
+
+							{/* Fresh-Start Class Banner (e.g. Klasse 8c with 0% progress) */}
+							{isFreshStartClass ? (
+								<section className="space-y-4 rounded-3xl bg-card p-6">
+									<div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#3cb7ba]/40 bg-[#ecffff] px-5 py-4">
+										<Sparkles className="size-5 shrink-0 text-[#297679]" />
+										<p className="font-prose text-sm font-medium text-[#1f5c5f]">
+											Noch keine Lernsitzungen gestartet — Schüler:innen können sich direkt anmelden und loslegen.
+										</p>
+									</div>
+
+									<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+										{classStudents.map((stu) => (
+											<div
+												key={stu.id}
+												className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-background p-4 shadow-xs"
+											>
+												<div className="flex min-w-0 items-center gap-3">
+													<span
+														className="flex size-10 shrink-0 items-center justify-center rounded-full font-ui text-xs font-bold text-white"
+														style={{
+															backgroundColor: `hsl(${stu.avatarHue} 55% 42%)`,
+														}}
+													>
+														{stu.initials}
+													</span>
+													<div className="min-w-0">
+														<p className="truncate font-prose text-sm font-semibold text-foreground">
+															{stu.name}
+														</p>
+														<p className="font-ui text-xs text-muted-foreground">
+															Login: {deriveStudentUsernameHint(stu.name)} / 1234
+														</p>
+													</div>
+												</div>
+												<button
+													type="button"
+													onClick={() => setSelectedStudentId(stu.id)}
+													className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent"
+												>
+													Details
+												</button>
+											</div>
+										))}
+									</div>
+								</section>
+							) : null}
+
+							{/* Section 1: Handlungsbedarf & Frühwarnungen */}
+							{!isEmptyClass && !isFreshStartClass ? (
+								<AlertAnalysisPanel
+									alerts={classAlerts}
+									students={classStudents}
+									topics={classTopics}
+									subjects={state.subjects}
+									onInspectStudent={(id) => setSelectedStudentId(id)}
+									onUpdateAlert={updateAlert}
+								/>
+							) : null}
+
+							{/* Section 2: Klassen-Fortschritt (Compact Subject-Filtered Matrix) */}
+							{classStudents.length > 0 && classTopics.length > 0 ? (
+								<section className="space-y-4 rounded-3xl bg-card p-6">
+									<div className="flex flex-wrap items-center justify-between gap-3">
 										<div>
-											<h2 className="flex items-center gap-2 font-prose text-base font-semibold text-foreground">
-												<Target className="size-4 text-amber-400" />
-												Fehlvorstellungs-Radar
+											<h2 className="font-title text-xl font-bold text-foreground">
+												Klassen-Fortschritt
 											</h2>
-											<p className="font-prose text-xs text-muted-foreground">
-												Häufigste Stolpersteine aus offenen und gesehenen Hinweisen — direkt nutzbar für den nächsten Tafel-Einstieg.
+											<p className="font-prose text-sm text-muted-foreground">
+												Klicke auf eine Schülerin oder einen Schüler für Lernziele, Differenzierung und alle Threads.
 											</p>
 										</div>
-										<span className="shrink-0 rounded-full border border-border bg-background px-2.5 py-0.5 font-ui text-xs text-muted-foreground">
-											{misconceptionClusters.length}{" "}
-											{misconceptionClusters.length === 1 ? "Cluster" : "Cluster"}
+
+										<div
+											className="flex flex-wrap items-center gap-1.5"
+											role="group"
+											aria-label="Fächer filtern"
+										>
+											<button
+												type="button"
+												aria-pressed={matrixSubjectId === "all"}
+												onClick={() => setMatrixSubjectId("all")}
+												className={[
+													"rounded-full border px-3 py-1 font-ui text-xs transition-colors",
+													matrixSubjectId === "all"
+														? "border-[#297679] bg-[#297679] font-semibold text-white"
+														: "border-border bg-background text-muted-foreground hover:text-foreground",
+												].join(" ")}
+											>
+												Alle
+											</button>
+											{classSubjects.map((subject) => {
+												const active = matrixSubjectId === subject.id;
+												return (
+													<button
+														key={subject.id}
+														type="button"
+														aria-pressed={active}
+														onClick={() => setMatrixSubjectId(subject.id)}
+														className={[
+															"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-ui text-xs transition-colors",
+															active
+																? "border-[#297679] bg-[#297679] font-semibold text-white"
+																: "border-border bg-background text-muted-foreground hover:text-foreground",
+														].join(" ")}
+													>
+														<span
+															className="size-2 shrink-0 rounded-full"
+															style={{
+																backgroundColor: active
+																	? "#ffffff"
+																	: `hsl(${subject.hue} 58% 46%)`,
+															}}
+														/>
+														<span>{subject.name}</span>
+													</button>
+												);
+											})}
+										</div>
+									</div>
+
+									<div className="overflow-x-auto rounded-2xl border border-border bg-background shadow-xs">
+										<table className="w-full border-collapse text-left">
+											<thead>
+												<tr className="border-b border-border bg-card/40">
+													<th className="sticky left-0 z-10 min-w-[170px] bg-background px-4 py-3 font-ui text-xs font-semibold text-muted-foreground">
+														Schüler:in
+													</th>
+													{visibleMatrixTopics.map((topic) => {
+														const subject = subjectById.get(topic.subjectId);
+														return (
+															<th
+																key={topic.id}
+																className="max-w-[128px] px-2 py-3 align-bottom font-ui text-xs font-normal text-muted-foreground"
+															>
+																<div className="flex items-center gap-1.5">
+																	<span
+																		className="size-2 shrink-0 rounded-full"
+																		style={{
+																			backgroundColor: `hsl(${subject?.hue ?? 200} 58% 46%)`,
+																		}}
+																	/>
+																	<span className="truncate font-semibold text-foreground/85">
+																		{subject?.shortCode ?? "—"}
+																	</span>
+																</div>
+																<div
+																	className="mt-0.5 max-w-[128px] truncate font-prose text-xs text-muted-foreground"
+																	title={topic.title}
+																>
+																	{topic.title}
+																</div>
+															</th>
+														);
+													})}
+												</tr>
+											</thead>
+											<tbody className="divide-y divide-border/70">
+												{rosterStudents.map(({ student, summary }) => (
+													<tr key={student.id} className="hover:bg-card/40">
+														<td className="sticky left-0 z-10 bg-background px-3 py-2.5">
+															<button
+																type="button"
+																onClick={() => setSelectedStudentId(student.id)}
+																className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1 text-left transition-colors hover:bg-card"
+															>
+																<span
+																	className="flex size-8 shrink-0 items-center justify-center rounded-full font-ui text-xs font-bold text-white"
+																	style={{
+																		backgroundColor: `hsl(${student.avatarHue} 55% 42%)`,
+																	}}
+																>
+																	{student.initials}
+																</span>
+																<div className="min-w-0">
+																	<p className="truncate font-prose text-sm font-semibold text-foreground">
+																		{student.name}
+																	</p>
+																	<p className="font-ui text-[11px] text-muted-foreground">
+																		Ø {summary?.averageProgressPercent ?? 0} %
+																	</p>
+																</div>
+															</button>
+														</td>
+														{visibleMatrixTopics.map((topic) => {
+															const cell = overview?.matrix[student.id]?.[topic.id];
+															const formatted = formatMatrixCell(cell);
+															return (
+																<td key={topic.id} className="max-w-[128px] px-2 py-2.5">
+																	<button
+																		type="button"
+																		onClick={() => setSelectedStudentId(student.id)}
+																		title={`${student.name} — ${topic.title}`}
+																		className={`flex h-9 w-full items-center justify-center rounded-xl border font-ui text-xs transition-colors ${formatted.className}`}
+																	>
+																		{formatted.text}
+																	</button>
+																</td>
+															);
+														})}
+													</tr>
+												))}
+											</tbody>
+										</table>
+									</div>
+								</section>
+							) : null}
+
+							{/* Section 3: Fehlvorstellungs-Radar (ONLY shown when clusters exist) */}
+							{misconceptionClusters.length > 0 ? (
+								<section
+									data-testid="misconception-radar-card"
+									className="space-y-4 rounded-3xl bg-card p-6"
+								>
+									<div className="flex flex-wrap items-center justify-between gap-2">
+										<div>
+											<h2 className="flex items-center gap-2 font-title text-xl font-bold text-foreground">
+												<Target className="size-5 text-[#ed9a62]" />
+												Fehlvorstellungs-Radar
+											</h2>
+											<p className="font-prose text-sm text-muted-foreground">
+												Wiederkehrende Stolpersteine für den gemeinsamen Einstieg in der nächsten Stunde.
+											</p>
+										</div>
+										<span className="rounded-full bg-background px-3 py-1 font-ui text-xs font-medium text-muted-foreground shadow-xs">
+											{misconceptionClusters.length} Schwerpunkte
 										</span>
 									</div>
 
-									{misconceptionClusters.length === 0 ? (
-										<div className="flex items-center gap-2.5 rounded-md border border-dashed border-border bg-background/40 px-4 py-6 text-sm text-muted-foreground">
-											<CheckCircle2 className="size-4 shrink-0 text-emerald-400" />
-											<span className="font-prose">
-												Aktuell keine gehäuften Fehlvorstellungen oder Engpässe in der Klasse erkannt.
-											</span>
-										</div>
-									) : (
-										<div className="space-y-2.5">
-											{misconceptionClusters.slice(0, 5).map((cluster) => (
-												<div
-													key={cluster.id}
-													className="space-y-2 rounded-md border border-border/80 bg-background/60 p-3"
-												>
-													<div className="flex flex-wrap items-start justify-between gap-2">
-														<div className="min-w-0">
-															<div className="flex items-center gap-1.5 font-ui text-[11px] text-muted-foreground">
-																<span
-																	className="size-2 shrink-0 rounded-full"
-																	style={{
-																		backgroundColor: `hsl(${cluster.subjectHue} 70% 55%)`,
-																	}}
-																/>
-																<span className="font-medium text-foreground/85">
-																	{cluster.subjectName}
-																</span>
-																<span>/</span>
-																<span className="truncate">{cluster.topicTitle}</span>
-															</div>
-															<p className="mt-0.5 font-prose text-sm font-semibold text-foreground">
-																{cluster.patternTitle}
-															</p>
-														</div>
-														<span className="shrink-0 rounded bg-card px-2 py-0.5 font-ui text-[11px] font-semibold text-foreground">
-															Ø Risiko {cluster.averageRiskScore}/100
+									<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+										{misconceptionClusters.slice(0, 4).map((cluster) => (
+											<div
+												key={cluster.id}
+												className="flex flex-col justify-between gap-3 rounded-2xl border border-border bg-background p-4 shadow-xs"
+											>
+												<div className="space-y-2">
+													<div className="flex items-center justify-between gap-2">
+														<span className="inline-flex items-center gap-1.5 font-ui text-[11px] text-muted-foreground">
+															<span
+																className="size-2 shrink-0 rounded-full"
+																style={{
+																	backgroundColor: `hsl(${cluster.subjectHue} 58% 46%)`,
+																}}
+															/>
+															<span className="font-medium text-foreground/80">
+																{cluster.subjectName}
+															</span>
+															<span>·</span>
+															<span className="truncate">{cluster.topicTitle}</span>
+														</span>
+														<span className="shrink-0 rounded-full bg-card px-2 py-0.5 font-ui text-[11px] font-semibold text-foreground">
+															Risiko {cluster.averageRiskScore}
 														</span>
 													</div>
+
+													<p className="font-prose text-base font-semibold text-foreground">
+														{cluster.patternTitle}
+													</p>
 
 													<div className="flex flex-wrap items-center gap-1.5">
 														{cluster.affectedStudents.map((stu) => (
@@ -779,134 +1112,29 @@ export function TeacherDashboard() {
 																key={stu.id}
 																type="button"
 																onClick={() => setSelectedStudentId(stu.id)}
-																className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-ui text-[11px] font-medium transition-colors ${SEVERITY_PILL_CLASSES[stu.severity]}`}
+																className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-ui text-[11px] font-medium transition-colors ${SEVERITY_CHIP_CLASSES[stu.severity]}`}
 															>
 																<span>{stu.name}</span>
-																<span className="opacity-75">· {stu.riskScore}</span>
 															</button>
 														))}
 													</div>
-
-													<div className="flex items-start gap-2 rounded-md border border-border/60 bg-card/80 px-2.5 py-2">
-														<Lightbulb className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
-														<p className="font-prose text-xs leading-relaxed text-foreground/90">
-															{cluster.recommendedBoardAction}
-														</p>
-													</div>
 												</div>
-											))}
-										</div>
-									)}
-								</section>
 
-								<section
-									data-testid="topic-pulse-card"
-									className="space-y-3 rounded-lg border border-border bg-card p-4 xl:col-span-5"
-								>
-									<div>
-										<h2 className="flex items-center gap-2 font-prose text-base font-semibold text-foreground">
-											<BarChart3 className="size-4 text-sky-400" />
-											Themen-Puls
-										</h2>
-										<p className="font-prose text-xs text-muted-foreground">
-											Fortschritt, Trefferquote und aktive Zeit im Vergleich zum Zeitrichtwert.
-										</p>
+												<div className="flex items-start gap-2 rounded-xl bg-card px-3 py-2.5">
+													<Lightbulb className="mt-0.5 size-3.5 shrink-0 text-[#ed9a62]" />
+													<p className="font-prose text-xs leading-relaxed text-foreground/90">
+														{cluster.recommendedBoardAction}
+													</p>
+												</div>
+											</div>
+										))}
 									</div>
-
-									{topicMetrics.length === 0 ? (
-										<p className="font-prose text-xs text-muted-foreground">
-											Noch keine Themen im Lernplan hinterlegt.
-										</p>
-									) : (
-										<div className="space-y-2">
-											{topicMetrics.map((metric) => {
-												const overBudget =
-													metric.averageActiveMinutes >
-													Math.round(metric.estimatedMinutes * 1.25);
-												return (
-													<div
-														key={metric.topicId}
-														className="space-y-1.5 rounded-md border border-border/70 bg-background/60 px-3 py-2"
-													>
-														<div className="flex items-center justify-between gap-2">
-															<div className="flex min-w-0 items-center gap-1.5">
-																<span
-																	className="size-2 shrink-0 rounded-full"
-																	style={{
-																		backgroundColor: `hsl(${metric.subjectHue} 70% 55%)`,
-																	}}
-																/>
-																<span
-																	className="truncate font-prose text-xs font-medium text-foreground"
-																	title={`${metric.subjectName}: ${metric.topicTitle}`}
-																>
-																	{metric.topicTitle}
-																</span>
-															</div>
-															<span className="shrink-0 font-ui text-xs font-semibold text-foreground">
-																{metric.averageProgressPercent}%
-															</span>
-														</div>
-
-														<div className="h-1.5 w-full overflow-hidden rounded-full bg-card">
-															<div
-																className="h-full rounded-full bg-emerald-500"
-																style={{
-																	width: `${Math.max(0, Math.min(100, metric.averageProgressPercent))}%`,
-																}}
-															/>
-														</div>
-
-														<div className="flex flex-wrap items-center justify-between gap-2 font-ui text-[11px] text-muted-foreground">
-															<span>
-																{metric.completedCount}/{metric.startedCount} fertig
-																{metric.strugglingCount > 0 ? (
-																	<span className="ml-1.5 text-rose-400">
-																		· {metric.strugglingCount} Hilfe nötig
-																	</span>
-																) : null}
-															</span>
-															<div className="flex items-center gap-2">
-																{metric.averageAccuracy !== null ? (
-																	<span>
-																		Treffer: {Math.round(metric.averageAccuracy * 100)}%
-																	</span>
-																) : null}
-																<span className={overBudget ? "font-medium text-amber-400" : ""}>
-																	{metric.averageActiveMinutes}/{metric.estimatedMinutes} Min.
-																</span>
-															</div>
-														</div>
-													</div>
-												);
-											})}
-										</div>
-									)}
 								</section>
-							</div>
-
-							{/* Early Warning System */}
-							<section className="space-y-3">
-								<div>
-									<h2 className="font-prose text-lg font-semibold text-foreground">
-										Frühwarnsystem: Schwierigkeiten & langsamer Fortschritt
-									</h2>
-									<p className="font-prose text-sm text-muted-foreground">
-										Automatische Diagnose aus Quiz-Antworten, Sicherheitseinschätzungen, Stagnation und Rückfragen.
-									</p>
-								</div>
-								<AlertAnalysisPanel
-									alerts={state.alerts}
-									students={state.students}
-									topics={state.topics}
-									subjects={state.subjects}
-									onInspectStudent={(id) => setSelectedStudentId(id)}
-									onUpdateAlert={updateAlert}
-								/>
-							</section>
-						</>
+							) : null}
+						</div>
 					) : null}
 
+					{/* TAB 2: LEHRPLAN */}
 					{state && activeTab === "curriculum" ? (
 						<CurriculumStudio
 							state={state}
@@ -915,283 +1143,498 @@ export function TeacherDashboard() {
 						/>
 					) : null}
 
-					{state && activeTab === "students" ? (
-						<section className="space-y-4">
-							<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
-								<div className="relative w-full max-w-xs">
-									<Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground" />
-									<Input
-										value={studentQuery}
-										onChange={(e) => setStudentQuery(e.target.value)}
-										placeholder="Schüler:in suchen…"
-										className="bg-background pl-9 font-prose text-sm"
-									/>
-								</div>
-
-								<div className="flex flex-wrap items-center gap-2">
-									<label className="inline-flex items-center gap-2 font-ui text-xs text-muted-foreground">
-										<span>Sortieren:</span>
-										<select
-											value={studentSort}
-											onChange={(e) => setStudentSort(e.target.value as StudentSort)}
-											className="h-9 rounded-md border border-input bg-background px-3 font-ui text-xs text-foreground"
-										>
-											<option value="alerts">Warnungen zuerst</option>
-											<option value="progress_asc">Fortschritt aufsteigend</option>
-											<option value="progress_desc">Fortschritt absteigend</option>
-											<option value="minutes">Aktive Lernzeit</option>
-											<option value="name">Name (A–Z)</option>
-										</select>
-									</label>
-
-									<Button
+					{/* TAB 3: KLASSEN */}
+					{state && activeTab === "classes" ? (
+						<div className="space-y-6">
+							{/* Top strip: All classes + "+ Neue Klasse" */}
+							<section className="space-y-4 rounded-3xl bg-card p-6">
+								<div className="flex flex-wrap items-center justify-between gap-3">
+									<div>
+										<h2 className="font-title text-xl font-bold text-foreground">
+											Deine Klassen
+										</h2>
+										<p className="font-prose text-sm text-muted-foreground">
+											Wähle eine Klasse aus oder lege eine neue Klasse für den Start an.
+										</p>
+									</div>
+									<button
 										type="button"
-										size="sm"
-										data-testid="toggle-add-student-btn"
+										data-testid="toggle-add-class-btn"
 										onClick={() => {
-											setAddStudentOpen((prev) => !prev);
-											setAddStudentError(null);
+											setAddClassOpen((prev) => !prev);
+											setAddClassError(null);
 										}}
-										className="font-ui text-xs"
+										className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-2 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
 									>
-										<UserPlus className="size-3.5" />
-										+ Schüler:in hinzufügen
-									</Button>
+										<Plus className="size-3.5" />
+										Neue Klasse
+									</button>
 								</div>
-							</div>
 
-							{addStudentOpen ? (
-								<form
-									onSubmit={handleAddStudent}
-									data-testid="add-student-form"
-									className="space-y-3 rounded-lg border border-border bg-card p-4"
-								>
-									<div className="flex items-center justify-between gap-2">
-										<div>
-											<h3 className="font-prose text-sm font-semibold text-foreground">
-												Neue Schülerin / Neuen Schüler zur Klasse hinzufügen
+								{/* Class cards strip */}
+								<div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+									{state.classes.map((cls) => {
+										const count = studentCountByClass.get(cls.id) ?? 0;
+										const tCount = topicCountByClass.get(cls.id) ?? 0;
+										const selected = cls.id === activeClassId;
+										return (
+											<button
+												key={cls.id}
+												type="button"
+												onClick={() => void handleSelectClass(cls.id)}
+												className={[
+													"flex flex-col items-start gap-2 rounded-2xl border p-4 text-left transition-all",
+													selected
+														? "border-[#297679] bg-background shadow-sm ring-2 ring-[#297679]/20"
+														: "border-border bg-background/85 hover:bg-background hover:shadow-xs",
+												].join(" ")}
+											>
+												<div className="flex w-full items-center justify-between gap-2">
+													<span className="font-title text-lg font-bold text-foreground">
+														{cls.name}
+													</span>
+													<span
+														className={[
+															"rounded-full px-2.5 py-0.5 font-ui text-[11px] font-semibold",
+															count === 0
+																? "bg-[#fff1e8] text-[#9a4d17]"
+																: selected
+																	? "bg-[#ecffff] text-[#1f5c5f]"
+																	: "bg-card text-foreground",
+														].join(" ")}
+													>
+														{count === 0 ? "Leer" : `${count} Lernende`}
+													</span>
+												</div>
+												<p className="font-prose text-xs text-muted-foreground">
+													{[cls.schoolType, cls.gradeLevel].filter(Boolean).join(" · ") || "Schulklasse"}
+													{" · "}
+													{tCount} {tCount === 1 ? "Thema" : "Themen"}
+												</p>
+											</button>
+										);
+									})}
+								</div>
+
+								{/* Inline create class form */}
+								{addClassOpen ? (
+									<form
+										onSubmit={handleCreateClass}
+										data-testid="add-class-form"
+										className="space-y-3 rounded-2xl border border-[#3cb7ba]/45 bg-background p-5 shadow-xs"
+									>
+										<div className="flex items-center justify-between gap-2">
+											<h3 className="flex items-center gap-2 font-prose text-sm font-semibold text-foreground">
+												<FolderPlus className="size-4 text-[#297679]" />
+												Neue Klasse anlegen
 											</h3>
-											<p className="font-prose text-xs text-muted-foreground">
-												Erscheint sofort in der Fortschrittsmatrix, im Klassenbericht und in der Schüler-Auswahl.
+											<button
+												type="button"
+												onClick={() => setAddClassOpen(false)}
+												aria-label="Formular schließen"
+												className="rounded-full p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+											>
+												<X className="size-4" />
+											</button>
+										</div>
+
+										<div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+											<div className="space-y-1">
+												<label
+													htmlFor="new-class-name"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Klassenname *
+												</label>
+												<Input
+													id="new-class-name"
+													required
+													value={newClassName}
+													onChange={(e) => setNewClassName(e.target.value)}
+													placeholder="z. B. Klasse 8a"
+													className="rounded-xl bg-background font-prose"
+												/>
+											</div>
+											<div className="space-y-1">
+												<label
+													htmlFor="new-class-type"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Schultyp / Fachbereich
+												</label>
+												<Input
+													id="new-class-type"
+													value={newClassType}
+													onChange={(e) => setNewClassType(e.target.value)}
+													placeholder="z. B. Sekundarschule"
+													className="rounded-xl bg-background font-prose"
+												/>
+											</div>
+											<div className="space-y-1">
+												<label
+													htmlFor="new-class-grade"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Jahrgangsstufe
+												</label>
+												<Input
+													id="new-class-grade"
+													value={newClassGrade}
+													onChange={(e) => setNewClassGrade(e.target.value)}
+													placeholder="z. B. 8. Klasse"
+													className="rounded-xl bg-background font-prose"
+												/>
+											</div>
+										</div>
+
+										{addClassError ? (
+											<p className="font-prose text-xs text-[#a62d2b]">{addClassError}</p>
+										) : null}
+
+										<div className="flex items-center justify-end gap-2">
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												onClick={() => setAddClassOpen(false)}
+												className="rounded-full font-ui text-xs"
+											>
+												Abbrechen
+											</Button>
+											<button
+												type="submit"
+												disabled={addingClass || !newClassName.trim()}
+												className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-1.5 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f] disabled:opacity-50"
+											>
+												<Plus className="size-3.5" />
+												{addingClass ? "Erstelle…" : "Klasse erstellen"}
+											</button>
+										</div>
+									</form>
+								) : null}
+							</section>
+
+							{/* Student Roster for Selected Class */}
+							<section className="space-y-4 rounded-3xl bg-card p-6">
+								<div className="flex flex-wrap items-center justify-between gap-3">
+									<div>
+										<h2 className="font-title text-xl font-bold text-foreground">
+											Schüler:innen — {activeClass?.name ?? "Klasse"}
+										</h2>
+										<p className="font-prose text-sm text-muted-foreground">
+											{classStudents.length}{" "}
+											{classStudents.length === 1 ? "Lernende:r" : "Lernende"} in dieser Klasse
+										</p>
+									</div>
+
+									<div className="flex flex-wrap items-center gap-2">
+										{classStudents.length > 3 ? (
+											<div className="relative w-52">
+												<Search className="pointer-events-none absolute top-2.5 left-3 size-3.5 text-muted-foreground" />
+												<Input
+													value={studentQuery}
+													onChange={(e) => setStudentQuery(e.target.value)}
+													placeholder="Name suchen…"
+													className="h-9 rounded-full bg-background pl-8 font-prose text-xs"
+												/>
+											</div>
+										) : null}
+
+										<button
+											type="button"
+											data-testid="toggle-add-student-btn"
+											onClick={() => {
+												setAddStudentOpen((prev) => !prev);
+												setAddStudentError(null);
+											}}
+											className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-2 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
+										>
+											<UserPlus className="size-3.5" />
+											+ Schüler:in hinzufügen
+										</button>
+									</div>
+								</div>
+
+								{/* Generated login credentials banner after creating student */}
+								{createdStudentCredentials ? (
+									<div
+										role="status"
+										className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#52b89a]/45 bg-[#ecf7f4] px-4 py-3 text-[#1c6b53]"
+									>
+										<div className="flex items-center gap-2.5">
+											<CheckCircle2 className="size-4 shrink-0" />
+											<p className="font-prose text-sm">
+												<strong>{createdStudentCredentials.name}</strong> hinzugefügt — Zugang:{" "}
+												<code className="rounded bg-background/80 px-1.5 py-0.5 font-ui text-xs font-semibold text-foreground">
+													{createdStudentCredentials.username}
+												</code>{" "}
+												· PIN{" "}
+												<code className="rounded bg-background/80 px-1.5 py-0.5 font-ui text-xs font-semibold text-foreground">
+													{createdStudentCredentials.pin}
+												</code>
 											</p>
 										</div>
 										<button
 											type="button"
-											onClick={() => setAddStudentOpen(false)}
-											aria-label="Formular schließen"
-											className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+											onClick={() => setCreatedStudentCredentials(null)}
+											className="font-ui text-xs hover:underline"
 										>
-											<X className="size-4" />
+											OK
 										</button>
 									</div>
+								) : null}
 
-									<div className="grid grid-cols-1 gap-3 md:grid-cols-12">
-										<div className="space-y-1 md:col-span-4">
-											<label
-												htmlFor="new-student-name"
-												className="block font-ui text-xs font-medium text-foreground"
-											>
-												Name *
-											</label>
-											<Input
-												id="new-student-name"
-												value={newStudentName}
-												onChange={(e) => setNewStudentName(e.target.value)}
-												placeholder="z. B. Lukas Bergmann"
-												required
-												className="bg-background font-prose text-sm"
-											/>
-										</div>
-
-										<div className="space-y-1 md:col-span-6">
-											<label
-												htmlFor="new-student-note"
-												className="block font-ui text-xs font-medium text-foreground"
-											>
-												Lernprofil / Lehrkraft-Hinweis (optional)
-											</label>
-											<Input
-												id="new-student-note"
-												value={newStudentNote}
-												onChange={(e) => setNewStudentNote(e.target.value)}
-												placeholder="z. B. Stärken in Geometrie, braucht mehr Zeit bei Textaufgaben"
-												className="bg-background font-prose text-sm"
-											/>
-										</div>
-
-										<div className="space-y-1 md:col-span-2">
-											<label
-												htmlFor="new-student-goal"
-												className="block font-ui text-xs font-medium text-foreground"
-											>
-												Wochenziel (Min.)
-											</label>
-											<Input
-												id="new-student-goal"
-												type="number"
-												min={10}
-												max={600}
-												step={5}
-												value={newStudentGoal}
-												onChange={(e) => setNewStudentGoal(e.target.value)}
-												className="bg-background font-ui text-xs"
-											/>
-										</div>
-									</div>
-
-									{addStudentError ? (
-										<p className="font-prose text-xs text-rose-400">{addStudentError}</p>
-									) : null}
-
-									<div className="flex items-center justify-end gap-2">
-										<Button
-											type="button"
-											variant="ghost"
-											size="sm"
-											onClick={() => setAddStudentOpen(false)}
-											className="font-ui text-xs"
-										>
-											Abbrechen
-										</Button>
-										<Button
-											type="submit"
-											size="sm"
-											disabled={addingStudent || !newStudentName.trim()}
-											className="font-ui text-xs"
-										>
-											<UserPlus className="size-3.5" />
-											{addingStudent ? "Füge hinzu…" : "Zur Klasse hinzufügen"}
-										</Button>
-									</div>
-								</form>
-							) : null}
-
-							<div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-								{filteredStudents.map(({ student, summary, avgAccuracy, avgConfidence }) => (
-									<div
-										key={student.id}
-										className="flex flex-col justify-between gap-4 rounded-lg border border-border bg-card p-4"
+								{/* Inline add student form */}
+								{addStudentOpen ? (
+									<form
+										onSubmit={handleAddStudent}
+										data-testid="add-student-form"
+										className="space-y-3 rounded-2xl border border-[#3cb7ba]/45 bg-background p-5 shadow-xs"
 									>
-										<div className="space-y-3">
-											<div className="flex items-start justify-between gap-3">
-												<div className="flex items-center gap-3 min-w-0">
-													<div
-														className="flex size-10 shrink-0 items-center justify-center rounded-full font-ui text-sm font-bold text-white"
-														style={{
-															backgroundColor: `hsl(${student.avatarHue} 62% 42%)`,
-														}}
-													>
-														{student.initials}
-													</div>
-													<div className="min-w-0">
-														<p className="truncate font-prose text-base font-semibold text-foreground">
-															{student.name}
-														</p>
-														<p className="flex items-center gap-2 font-ui text-xs text-muted-foreground">
-															<span className="inline-flex items-center gap-1 text-amber-400">
-																<Flame className="size-3" />
-																{student.streakDays}d
-															</span>
-															<span>·</span>
-															<span className="inline-flex items-center gap-1">
-																<Clock className="size-3" />
-																{summary?.activeMinutes ?? 0} / {student.weeklyGoalMinutes} Min.
-															</span>
-														</p>
-													</div>
-												</div>
-
-												{summary && summary.openAlertCount > 0 ? (
-													<span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 font-ui text-xs font-medium text-rose-400">
-														<AlertTriangle className="size-3" />
-														{summary.openAlertCount}
-													</span>
-												) : (
-													<span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/12 px-2 py-0.5 font-ui text-xs text-emerald-400">
-														Stabil
-													</span>
-												)}
-											</div>
-
-											{/* Progress bar */}
-											<div className="space-y-1">
-												<div className="flex items-center justify-between font-ui text-xs">
-													<span className="text-muted-foreground">Lernplan-Fortschritt</span>
-													<span className="font-semibold text-foreground">
-														{summary?.averageProgressPercent ?? 0} %
-													</span>
-												</div>
-												<div className="h-2 w-full overflow-hidden rounded-full bg-background">
-													<div
-														className="h-full rounded-full bg-emerald-500"
-														style={{
-															width: `${Math.min(100, summary?.averageProgressPercent ?? 0)}%`,
-														}}
-													/>
-												</div>
-											</div>
-
-											{/* Metrics grid */}
-											<div className="grid grid-cols-3 gap-2 rounded-md border border-border/70 bg-background/60 p-2.5 text-center">
-												<div>
-													<p className="font-ui text-[10px] text-muted-foreground">Trefferquote</p>
-													<p className="mt-0.5 font-ui text-xs font-semibold text-foreground">
-														{avgAccuracy !== null ? `${avgAccuracy} %` : "—"}
-													</p>
-												</div>
-												<div>
-													<p className="font-ui text-[10px] text-muted-foreground">Sicherheit</p>
-													<p className="mt-0.5 font-ui text-xs font-semibold text-foreground">
-														{avgConfidence !== null
-															? `${avgConfidence.toFixed(1).replace(".", ",")}/5`
-															: "—"}
-													</p>
-												</div>
-												<div>
-													<p className="font-ui text-[10px] text-muted-foreground">Module</p>
-													<p className="mt-0.5 font-ui text-xs font-semibold text-foreground">
-														{summary?.completedTopics ?? 0}/{classTopics.length}
-													</p>
-												</div>
-											</div>
-
-											{student.teacherNote ? (
-												<p className="line-clamp-2 font-prose text-xs text-muted-foreground">
-													Notiz: {student.teacherNote}
-												</p>
-											) : null}
+										<div className="flex items-center justify-between gap-2">
+											<h3 className="font-prose text-sm font-semibold text-foreground">
+												Neue Schülerin / Neuen Schüler zu {activeClass?.name} hinzufügen
+											</h3>
+											<button
+												type="button"
+												onClick={() => setAddStudentOpen(false)}
+												aria-label="Formular schließen"
+												className="rounded-full p-1 text-muted-foreground hover:bg-card hover:text-foreground"
+											>
+												<X className="size-4" />
+											</button>
 										</div>
 
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											onClick={() => setSelectedStudentId(student.id)}
-											className="w-full font-ui text-xs"
-										>
-											Details & Steuerung
-										</Button>
-									</div>
-								))}
-							</div>
-						</section>
-					) : null}
+										<div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+											<div className="space-y-1 md:col-span-4">
+												<label
+													htmlFor="new-student-name"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Name *
+												</label>
+												<Input
+													id="new-student-name"
+													required
+													value={newStudentName}
+													onChange={(e) => setNewStudentName(e.target.value)}
+													placeholder="z. B. Tim Hartmann"
+													className="rounded-xl bg-background font-prose text-sm"
+												/>
+											</div>
 
-					{state && activeTab === "hooks" ? (
-						<form
-							onSubmit={handleSaveHooks}
-							className="space-y-6 rounded-lg border border-border bg-card p-5"
-						>
-							<div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+											<div className="space-y-1 md:col-span-6">
+												<label
+													htmlFor="new-student-note"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Lernprofil / Lehrkraft-Hinweis (optional)
+												</label>
+												<Input
+													id="new-student-note"
+													value={newStudentNote}
+													onChange={(e) => setNewStudentNote(e.target.value)}
+													placeholder="z. B. Stärken in Geometrie, profitiert von visuellen Skizzen"
+													className="rounded-xl bg-background font-prose text-sm"
+												/>
+											</div>
+
+											<div className="space-y-1 md:col-span-2">
+												<label
+													htmlFor="new-student-goal"
+													className="block font-ui text-xs font-medium text-foreground"
+												>
+													Wochenziel (Min.)
+												</label>
+												<Input
+													id="new-student-goal"
+													type="number"
+													min={10}
+													max={600}
+													step={5}
+													value={newStudentGoal}
+													onChange={(e) => setNewStudentGoal(e.target.value)}
+													className="rounded-xl bg-background font-ui text-xs"
+												/>
+											</div>
+										</div>
+
+										{addStudentError ? (
+											<p className="font-prose text-xs text-[#a62d2b]">{addStudentError}</p>
+										) : null}
+
+										<div className="flex items-center justify-end gap-2">
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												onClick={() => setAddStudentOpen(false)}
+												className="rounded-full font-ui text-xs"
+											>
+												Abbrechen
+											</Button>
+											<button
+												type="submit"
+												disabled={addingStudent || !newStudentName.trim()}
+												className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-4 py-1.5 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f] disabled:opacity-50"
+											>
+												<UserPlus className="size-3.5" />
+												{addingStudent ? "Füge hinzu…" : "Hinzufügen"}
+											</button>
+										</div>
+									</form>
+								) : null}
+
+								{/* Student roster rows */}
+								{rosterStudents.length === 0 ? (
+									<div className="rounded-2xl border border-dashed border-border bg-background/70 px-6 py-10 text-center">
+										<Users className="mx-auto size-7 text-muted-foreground" />
+										<p className="mt-2 font-prose text-base font-medium text-foreground">
+											{classStudents.length === 0
+												? "Noch keine Schüler:innen in dieser Klasse"
+												: "Keine Treffer für deine Suche"}
+										</p>
+										<p className="mt-1 font-prose text-sm text-muted-foreground">
+											{classStudents.length === 0
+												? "Klicke oben auf „+ Schüler:in hinzufügen“, um den ersten Zugang mit PIN 1234 zu erstellen."
+												: "Passe den Suchbegriff an."}
+										</p>
+									</div>
+								) : (
+									<div className="space-y-2.5">
+										{rosterStudents.map(({ student, summary, threadCount }) => {
+											const pct = summary?.averageProgressPercent ?? 0;
+											const alertCount = summary?.openAlertCount ?? 0;
+											return (
+												<div
+													key={student.id}
+													className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-border bg-background px-4 py-3.5 shadow-xs transition-shadow hover:shadow-sm"
+												>
+													<div className="flex min-w-0 items-center gap-3.5">
+														<span
+															className="flex size-10 shrink-0 items-center justify-center rounded-full font-ui text-xs font-bold text-white"
+															style={{
+																backgroundColor: `hsl(${student.avatarHue} 55% 42%)`,
+															}}
+														>
+															{student.initials}
+														</span>
+														<div className="min-w-0">
+															<p className="truncate font-prose text-base font-semibold text-foreground">
+																{student.name}
+															</p>
+															<p className="font-ui text-xs text-muted-foreground">
+																Login: {deriveStudentUsernameHint(student.name)} / 1234 ·{" "}
+																{threadCount}{" "}
+																{threadCount === 1 ? "Thread" : "Threads"}
+															</p>
+														</div>
+													</div>
+
+													<div className="flex flex-1 items-center justify-end gap-4">
+														{/* Progress bar */}
+														<div className="hidden w-40 space-y-1 sm:block">
+															<div className="flex items-center justify-between font-ui text-[11px]">
+																<span className="text-muted-foreground">Fortschritt</span>
+																<span className="font-semibold text-foreground">{pct} %</span>
+															</div>
+															<div className="h-2 w-full overflow-hidden rounded-full bg-card">
+																<div
+																	className="h-full rounded-full bg-[#52b89a]"
+																	style={{ width: `${Math.min(100, pct)}%` }}
+																/>
+															</div>
+														</div>
+
+														{/* Alert / Status badge */}
+														{alertCount > 0 ? (
+															<span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[#e4706e]/45 bg-[#fff3f3] px-2.5 py-1 font-ui text-xs font-semibold text-[#a62d2b]">
+																<AlertTriangle className="size-3" />
+																{alertCount} {alertCount === 1 ? "Hinweis" : "Hinweise"}
+															</span>
+														) : (
+															<span className="inline-flex shrink-0 items-center rounded-full border border-[#52b89a]/40 bg-[#ecf7f4] px-2.5 py-1 font-ui text-xs font-medium text-[#1c6b53]">
+																{pct > 0 ? "Stabil" : "Bereit"}
+															</span>
+														)}
+
+														<button
+															type="button"
+															onClick={() => setSelectedStudentId(student.id)}
+															className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-4 py-2 font-ui text-xs font-semibold text-foreground transition-colors hover:border-[#297679] hover:bg-[#ecffff] hover:text-[#1f5c5f]"
+														>
+															<span>Details & Threads</span>
+															<ArrowRight className="size-3.5" />
+														</button>
+													</div>
+												</div>
+											);
+										})}
+									</div>
+								)}
+							</section>
+						</div>
+					) : null}
+				</div>
+			</main>
+
+			{/* Student Detail Drawer */}
+			{state ? (
+				<StudentDetailDrawer
+					student={selectedStudent}
+					state={state}
+					overview={overview}
+					onClose={() => setSelectedStudentId(null)}
+					onUpdateStudent={updateStudent}
+					onSendImpulse={sendImpulse}
+				/>
+			) : null}
+
+			{/* Hook Rules Modal (from "Aktionen ▾") */}
+			{hooksModalOpen ? (
+				<div
+					data-testid="hook-rules-modal"
+					role="dialog"
+					aria-modal="true"
+					aria-label="Frühwarn-Regeln anpassen"
+					onClick={(e) => {
+						if (e.target === e.currentTarget) setHooksModalOpen(false);
+					}}
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+				>
+					<form
+						onSubmit={handleSaveHooks}
+						className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-border bg-background shadow-2xl"
+					>
+						<div className="flex items-center justify-between gap-3 border-b border-border bg-card px-6 py-4">
+							<div>
+								<h2 className="font-title text-xl font-bold text-foreground">
+									Frühwarn-Regeln anpassen
+								</h2>
+								<p className="font-prose text-xs text-muted-foreground">
+									Schwellenwerte für automatische Lernsignale und optionalen Webhook.
+								</p>
+							</div>
+							<button
+								type="button"
+								onClick={() => setHooksModalOpen(false)}
+								aria-label="Schließen"
+								className="inline-flex size-8 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:text-foreground"
+							>
+								<X className="size-4" />
+							</button>
+						</div>
+
+						<div className="flex-1 space-y-4 overflow-y-auto p-6">
+							<div className="flex items-center justify-between gap-3 rounded-2xl bg-card px-4 py-3">
 								<div>
-									<h2 className="font-prose text-lg font-semibold text-foreground">
-										Frühwarn-Regeln (Hook-Konfiguration)
-									</h2>
-									<p className="font-prose text-sm text-muted-foreground">
-										Lege fest, ab welchen Lernsignalen der Diagnose-Hook automatisch eine Warnung für dich auslöst.
+									<p className="font-prose text-sm font-semibold text-foreground">
+										Automatische Diagnose aktiv
+									</p>
+									<p className="font-prose text-xs text-muted-foreground">
+										Prüft jede Lernsitzung im Hintergrund auf Fehlermuster und Stagnation.
 									</p>
 								</div>
-
 								<button
 									type="button"
 									role="switch"
@@ -1199,34 +1642,24 @@ export function TeacherDashboard() {
 									onClick={() =>
 										setHookDraft((prev) => ({ ...prev, enabled: !prev.enabled }))
 									}
-									className="inline-flex items-center gap-3 rounded-lg border border-border bg-background px-3.5 py-2"
+									className={[
+										"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors",
+										hookDraft.enabled ? "bg-[#52b89a]" : "bg-border",
+									].join(" ")}
 								>
-									<span className="font-prose text-sm font-medium text-foreground">
-										Automatische Analyse nach jeder Lernsitzung aktiv
-									</span>
 									<span
 										className={[
-											"relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors",
-											hookDraft.enabled
-												? "border-emerald-500/60 bg-emerald-500/30"
-												: "border-border bg-card",
+											"inline-block size-4 rounded-full bg-white shadow-xs transition-transform",
+											hookDraft.enabled ? "translate-x-6" : "translate-x-1",
 										].join(" ")}
-									>
-										<span
-											className={[
-												"inline-block size-4 rounded-full bg-foreground transition-transform",
-												hookDraft.enabled ? "translate-x-5.5" : "translate-x-1",
-											].join(" ")}
-										/>
-									</span>
+									/>
 								</button>
 							</div>
 
-							<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+							<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
 								<RuleSliderCard
 									id="hook-wrong-streak"
 									label="Fehler-Serie"
-									description="Anzahl falscher Antworten in Folge bis zum Auslösen."
 									value={hookDraft.wrongAnswerStreakThreshold}
 									displayValue={`${hookDraft.wrongAnswerStreakThreshold}× in Folge`}
 									min={1}
@@ -1239,11 +1672,9 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-accuracy"
-									label="Genauigkeitsschwelle %"
-									description="Unterhalb dieser Trefferquote (ab 3 Aufgaben) wird gewarnt."
+									label="Genauigkeitsschwelle"
 									value={Math.round(hookDraft.lowAccuracyThreshold * 100)}
 									displayValue={`${Math.round(hookDraft.lowAccuracyThreshold * 100)} %`}
 									min={5}
@@ -1256,11 +1687,9 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-confidence"
-									label="Konfidenzschwelle (1–5)"
-									description="Warnung bei dauerhaft geringer Selbsteinschätzung."
+									label="Sicherheitsschwelle (1–5)"
 									value={hookDraft.lowConfidenceThreshold}
 									displayValue={`${hookDraft.lowConfidenceThreshold.toFixed(1).replace(".", ",")} / 5`}
 									min={1}
@@ -1273,11 +1702,9 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-stagnation"
-									label="Stagnation auf Lernknoten"
-									description="Anzahl der Prüfungen am selben Lernschritt ohne Abschluss."
+									label="Stagnation auf Lernschritt"
 									value={hookDraft.nodeStagnationChecks}
 									displayValue={`${hookDraft.nodeStagnationChecks} Checks`}
 									min={2}
@@ -1290,11 +1717,9 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-slow-progress"
 									label="Zeitfaktor langsamer Fortschritt"
-									description="Multiplikator auf die geschätzte Themenzeit bei geringem Fortschritt."
 									value={hookDraft.slowProgressMinutesMultiplier}
 									displayValue={`${hookDraft.slowProgressMinutesMultiplier.toFixed(1).replace(".", ",")}×`}
 									min={1}
@@ -1307,13 +1732,11 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-side-questions"
 									label="Rückfrage-Häufung"
-									description="Anzahl von Klärungsfragen in Neben-Threads pro Sitzung."
 									value={hookDraft.sideQuestionBurstThreshold}
-									displayValue={`${hookDraft.sideQuestionBurstThreshold} Rückfragen`}
+									displayValue={`${hookDraft.sideQuestionBurstThreshold} Fragen`}
 									min={1}
 									max={20}
 									step={1}
@@ -1324,11 +1747,9 @@ export function TeacherDashboard() {
 										}))
 									}
 								/>
-
 								<RuleSliderCard
 									id="hook-dismissed"
 									label="Übersprungene Fragen"
-									description="Anzahl abgebrochener oder übersprungener Verständnisfragen."
 									value={hookDraft.dismissedQuestionsThreshold}
 									displayValue={`${hookDraft.dismissedQuestionsThreshold}×`}
 									min={1}
@@ -1342,13 +1763,13 @@ export function TeacherDashboard() {
 									}
 								/>
 
-								<div className="space-y-2 rounded-lg border border-border bg-background/60 p-4">
+								<div className="space-y-1.5 rounded-2xl border border-border bg-card/50 p-3.5">
 									<label
 										htmlFor="hook-webhook"
 										className="flex items-center gap-1.5 font-ui text-xs font-medium text-foreground"
 									>
 										<Webhook className="size-3.5 text-muted-foreground" />
-										Externer Webhook (URL, optional)
+										Webhook-URL (optional)
 									</label>
 									<Input
 										id="hook-webhook"
@@ -1360,143 +1781,123 @@ export function TeacherDashboard() {
 												webhookUrl: e.target.value,
 											}))
 										}
-										placeholder="https://lms.schule.de/api/hooks/lernwerk"
-										className="bg-card font-ui text-xs"
+										placeholder="https://lms.schule.ch/api/hooks"
+										className="h-8 rounded-xl bg-background font-ui text-xs"
 									/>
-									<p className="font-prose text-xs text-muted-foreground">
-										Optionaler POST-Webhook für Schul-LMS, Slack oder Microsoft Teams bei neuen Frühwarnungen.
-									</p>
 								</div>
 							</div>
+						</div>
 
-							{/* Action footer */}
-							<div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-								<div className="flex flex-wrap items-center gap-2">
-									<Button
-										type="submit"
-										disabled={savingHooks}
-										className="font-ui text-xs"
-									>
-										<Save className="size-3.5" />
-										{savingHooks ? "Speichere…" : "Regeln speichern"}
-									</Button>
-
-									<Button
-										type="button"
-										variant="outline"
-										disabled={scanning}
-										onClick={handleScanClass}
-										className="font-ui text-xs"
-									>
-										<RefreshCw className={`size-3.5 ${scanning ? "animate-spin" : ""}`} />
-										Alle Sitzungen jetzt analysieren
-									</Button>
-
-									{hooksSaved ? (
-										<span className="inline-flex items-center gap-1 font-ui text-xs text-emerald-400">
-											<Check className="size-3.5" />
-											Regeln gespeichert
-										</span>
-									) : null}
-								</div>
-
-								<div>
-									{confirmReset ? (
-										<div className="flex items-center gap-2">
-											<span className="font-ui text-xs text-rose-400">
-												Demo-Daten zurücksetzen?
-											</span>
-											<Button
-												type="button"
-												variant="destructive"
-												size="sm"
-												disabled={resetting}
-												onClick={handleResetDemo}
-												className="font-ui text-xs"
-											>
-												{resetting ? "Setze zurück…" : "Ja, zurücksetzen"}
-											</Button>
-											<Button
-												type="button"
-												variant="ghost"
-												size="sm"
-												onClick={() => setConfirmReset(false)}
-												className="font-ui text-xs"
-											>
-												Abbrechen
-											</Button>
-										</div>
-									) : (
-										<Button
-											type="button"
-											variant="ghost"
-											size="sm"
-											onClick={() => setConfirmReset(true)}
-											className="font-ui text-xs text-muted-foreground hover:text-foreground"
-										>
-											<RotateCcw className="size-3.5" />
-											Demo-Klasse zurücksetzen
-										</Button>
-									)}
-								</div>
-							</div>
-						</form>
-					) : null}
+						<div className="flex items-center justify-end gap-2 border-t border-border bg-card/50 px-6 py-3.5">
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => setHooksModalOpen(false)}
+								className="rounded-full font-ui text-xs"
+							>
+								Abbrechen
+							</Button>
+							<button
+								type="submit"
+								disabled={savingHooks}
+								className="inline-flex items-center gap-1.5 rounded-full bg-[#297679] px-5 py-2 font-ui text-xs font-semibold text-white transition-colors hover:bg-[#1f5c5f] disabled:opacity-50"
+							>
+								<Save className="size-3.5" />
+								{savingHooks ? "Speichere…" : "Regeln speichern"}
+							</button>
+						</div>
+					</form>
 				</div>
-			</main>
+			) : null}
 
-			{state ? (
-				<StudentDetailDrawer
-					student={selectedStudent}
-					state={state}
-					overview={overview}
-					onClose={() => setSelectedStudentId(null)}
-					onUpdateStudent={updateStudent}
-					onSendImpulse={sendImpulse}
-				/>
+			{/* Demo Reset Confirmation Modal */}
+			{resetModalOpen ? (
+				<div
+					role="dialog"
+					aria-modal="true"
+					aria-label="Demo-Daten zurücksetzen"
+					onClick={(e) => {
+						if (e.target === e.currentTarget) setResetModalOpen(false);
+					}}
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px]"
+				>
+					<div className="w-full max-w-md space-y-4 rounded-3xl border border-border bg-background p-6 shadow-2xl">
+						<div className="space-y-1.5">
+							<h2 className="font-title text-xl font-bold text-foreground">
+								Demo-Daten zurücksetzen?
+							</h2>
+							<p className="font-prose text-sm text-muted-foreground">
+								Alle Demo-Klassen (9b, 8c, 7a), Lernfortschritte und Hinweise werden auf den ursprünglichen Zustand zurückgesetzt.
+							</p>
+						</div>
+						<div className="flex items-center justify-end gap-2">
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => setResetModalOpen(false)}
+								className="rounded-full font-ui text-xs"
+							>
+								Abbrechen
+							</Button>
+							<Button
+								type="button"
+								variant="destructive"
+								size="sm"
+								disabled={resetting}
+								onClick={() => void handleResetDemo()}
+								className="rounded-full font-ui text-xs"
+							>
+								<Check className="size-3.5" />
+								{resetting ? "Setze zurück…" : "Ja, zurücksetzen"}
+							</Button>
+						</div>
+					</div>
+				</div>
 			) : null}
 		</div>
 	);
 }
 
-function TabButton({
+function CalmTabButton({
 	testId,
 	active,
 	onClick,
-	icon,
 	label,
 	badge,
-	badgeTone = "default",
+	badgeTone = "neutral",
 }: {
 	testId: string;
 	active: boolean;
 	onClick: () => void;
-	icon: React.ReactNode;
 	label: string;
 	badge?: string;
-	badgeTone?: "default" | "danger";
+	badgeTone?: "neutral" | "danger";
 }) {
 	return (
 		<button
 			type="button"
 			data-testid={testId}
+			aria-current={active ? "page" : undefined}
 			onClick={onClick}
 			className={[
-				"relative inline-flex shrink-0 items-center gap-2 border-b-2 px-3.5 py-3 font-ui text-xs transition-colors",
+				"inline-flex items-center gap-2 rounded-full px-4 py-1.5 font-ui text-xs font-medium transition-colors",
 				active
-					? "border-foreground text-foreground font-medium"
-					: "border-transparent text-muted-foreground hover:text-foreground",
+					? "bg-[#297679] font-semibold text-white"
+					: "text-muted-foreground hover:bg-card hover:text-foreground",
 			].join(" ")}
 		>
-			{icon}
 			<span>{label}</span>
 			{badge !== undefined ? (
 				<span
 					className={[
 						"rounded-full px-1.5 py-0.5 text-[10px] leading-none font-semibold",
-						badgeTone === "danger"
-							? "bg-rose-500/20 text-rose-400"
-							: "bg-accent text-foreground",
+						active
+							? "bg-white/20 text-white"
+							: badgeTone === "danger"
+								? "bg-[#fff3f3] text-[#a62d2b]"
+								: "bg-card text-foreground",
 					].join(" ")}
 				>
 					{badge}
@@ -1506,51 +1907,40 @@ function TabButton({
 	);
 }
 
-function KpiCard({
-	icon,
+function PulseStatCard({
 	label,
 	value,
-	sublabel,
+	hint,
+	accent,
 	progress,
-	highlight,
-	highlightDanger,
 }: {
-	icon: React.ReactNode;
 	label: string;
 	value: string;
-	sublabel?: string;
+	hint: string;
+	accent: "teal" | "sage" | "rose";
 	progress?: number;
-	highlight?: string;
-	highlightDanger?: boolean;
 }) {
+	const valueColor =
+		accent === "rose"
+			? "text-[#a62d2b]"
+			: accent === "sage"
+				? "text-[#1c6b53]"
+				: "text-foreground";
 	return (
-		<div className="rounded-lg border border-border bg-card p-4">
-			<div className="flex items-center justify-between gap-2">
-				<span className="font-ui text-xs text-muted-foreground">{label}</span>
-				{icon}
-			</div>
-			<p className="mt-2 font-ui text-2xl font-semibold tracking-tight text-foreground">
+		<div className="rounded-2xl border border-border bg-background p-5 shadow-xs">
+			<p className="font-ui text-xs font-medium text-muted-foreground">{label}</p>
+			<p className={`mt-1.5 font-title text-3xl font-bold tracking-tight ${valueColor}`}>
 				{value}
 			</p>
 			{typeof progress === "number" ? (
-				<div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-background">
+				<div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-card">
 					<div
-						className="h-full rounded-full bg-emerald-500"
+						className="h-full rounded-full bg-[#52b89a]"
 						style={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
 					/>
 				</div>
 			) : null}
-			{highlight ? (
-				<p
-					className={`mt-1.5 font-ui text-xs ${
-						highlightDanger ? "font-medium text-rose-400" : "text-muted-foreground"
-					}`}
-				>
-					{highlight}
-				</p>
-			) : sublabel ? (
-				<p className="mt-1.5 font-prose text-xs text-muted-foreground">{sublabel}</p>
-			) : null}
+			<p className="mt-2 font-prose text-xs text-muted-foreground">{hint}</p>
 		</div>
 	);
 }
@@ -1558,7 +1948,6 @@ function KpiCard({
 function RuleSliderCard({
 	id,
 	label,
-	description,
 	value,
 	displayValue,
 	min,
@@ -1568,7 +1957,6 @@ function RuleSliderCard({
 }: {
 	id: string;
 	label: string;
-	description: string;
 	value: number;
 	displayValue: string;
 	min: number;
@@ -1577,43 +1965,25 @@ function RuleSliderCard({
 	onChange: (next: number) => void;
 }) {
 	return (
-		<div className="space-y-2 rounded-lg border border-border bg-background/60 p-4">
+		<div className="space-y-2 rounded-2xl border border-border bg-card/50 p-3.5">
 			<div className="flex items-center justify-between gap-2">
 				<label htmlFor={id} className="font-ui text-xs font-medium text-foreground">
 					{label}
 				</label>
-				<span className="rounded border border-border bg-card px-2 py-0.5 font-ui text-xs font-semibold text-foreground">
+				<span className="rounded-full bg-background px-2.5 py-0.5 font-ui text-xs font-semibold text-foreground shadow-xs">
 					{displayValue}
 				</span>
 			</div>
-			<p className="font-prose text-xs text-muted-foreground">{description}</p>
-			<div className="flex items-center gap-3 pt-1">
-				<input
-					id={id}
-					type="range"
-					min={min}
-					max={max}
-					step={step}
-					value={value}
-					onChange={(e) => onChange(Number(e.target.value))}
-					className="h-1.5 flex-1 cursor-pointer accent-foreground"
-				/>
-				<Input
-					type="number"
-					aria-label={label}
-					min={min}
-					max={max}
-					step={step}
-					value={value}
-					onChange={(e) => {
-						const parsed = Number(e.target.value);
-						if (Number.isFinite(parsed)) {
-							onChange(Math.max(min, Math.min(max, parsed)));
-						}
-					}}
-					className="h-8 w-20 bg-card text-right font-ui text-xs"
-				/>
-			</div>
+			<input
+				id={id}
+				type="range"
+				min={min}
+				max={max}
+				step={step}
+				value={value}
+				onChange={(e) => onChange(Number(e.target.value))}
+				className="h-1.5 w-full cursor-pointer accent-[#297679]"
+			/>
 		</div>
 	);
 }

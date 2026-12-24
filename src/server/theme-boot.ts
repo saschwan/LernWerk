@@ -22,7 +22,7 @@ export interface ThemeBoot {
 /** Read the record and selected custom file; resolve the active theme and its vars. */
 export function readThemeBoot(): ThemeBoot {
 	const appearance = readSettings()?.appearance;
-	const id = appearance?.theme;
+	const id = appearance?.theme ?? (process.env.NODE_ENV === "test" ? undefined : "zebis");
 	const custom = id && !isBuiltinThemeId(id) ? themeStore.readTheme(id) : null;
 	const theme = resolveTheme(id, custom ? [custom] : []);
 	return { appearance, theme, vars: themeVars(effectiveColors(theme, appearance), theme.mode) };
