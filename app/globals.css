@@ -135,6 +135,32 @@
 	--zebis-purple: #761aae;
 }
 
+/* Native <dialog> modal scroll containment (Modern Web Guidance). */
+dialog:modal {
+	overscroll-behavior: contain;
+}
+dialog::backdrop {
+	overflow: hidden;
+	overscroll-behavior: contain;
+	background: rgb(9 9 11 / 45%);
+	backdrop-filter: blur(2px);
+}
+
+/* Progressive smooth disclosure for native <details> (Modern Web Guidance). */
+.lw-disclosure::details-content {
+	interpolate-size: allow-keywords;
+	overflow: clip;
+	contain: layout;
+}
+.lw-disclosure:not([open])::details-content {
+	block-size: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.lw-disclosure::details-content {
+		transition: block-size 0.24s ease-in-out, content-visibility 0.24s ease-in-out allow-discrete;
+	}
+}
+
 /* CMU Serif bold (titles) — bundled local file, no CDN dependency. */
 @font-face {
 	font-family: "lh-cmu";

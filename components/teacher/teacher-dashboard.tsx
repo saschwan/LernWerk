@@ -968,11 +968,22 @@ export function TeacherDashboard() {
 										</div>
 									</div>
 
-									<div className="overflow-x-auto rounded-2xl border border-border bg-background shadow-xs">
-										<table className="w-full border-collapse text-left">
-											<thead>
-												<tr className="border-b border-border bg-card/40">
-													<th className="sticky left-0 z-10 min-w-[170px] bg-background px-4 py-3 font-ui text-xs font-semibold text-muted-foreground">
+									<div
+										tabIndex={0}
+										role="region"
+										aria-labelledby="class-progress-matrix-caption"
+										className="max-h-[min(560px,75vh)] overflow-auto rounded-2xl border border-border bg-background shadow-xs"
+									>
+										<table className="w-full border-separate border-spacing-0 text-left">
+											<caption id="class-progress-matrix-caption" className="sr-only">
+												Klassen-Fortschrittsmatrix nach Schüler:in und Thema
+											</caption>
+											<thead className="sticky top-0 z-20">
+												<tr className="bg-card">
+													<th
+														scope="col"
+														className="sticky left-0 z-30 min-w-[170px] border-b border-border bg-card px-4 py-3 font-ui text-xs font-semibold text-muted-foreground"
+													>
 														Schüler:in
 													</th>
 													{visibleMatrixTopics.map((topic) => {
@@ -980,7 +991,8 @@ export function TeacherDashboard() {
 														return (
 															<th
 																key={topic.id}
-																className="max-w-[128px] px-2 py-3 align-bottom font-ui text-xs font-normal text-muted-foreground"
+																scope="col"
+																className="max-w-[128px] border-b border-border bg-card px-2 py-3 align-bottom font-ui text-xs font-normal text-muted-foreground"
 															>
 																<div className="flex items-center gap-1.5">
 																	<span
@@ -1007,7 +1019,7 @@ export function TeacherDashboard() {
 											<tbody className="divide-y divide-border/70">
 												{rosterStudents.map(({ student, summary }) => (
 													<tr key={student.id} className="hover:bg-card/40">
-														<td className="sticky left-0 z-10 bg-background px-3 py-2.5">
+														<th scope="row" className="sticky left-0 z-10 border-b border-border/70 bg-background px-3 py-2.5 text-left font-normal">
 															<button
 																type="button"
 																onClick={() => setSelectedStudentId(student.id)}
@@ -1030,12 +1042,12 @@ export function TeacherDashboard() {
 																	</p>
 																</div>
 															</button>
-														</td>
+														</th>
 														{visibleMatrixTopics.map((topic) => {
 															const cell = overview?.matrix[student.id]?.[topic.id];
 															const formatted = formatMatrixCell(cell);
 															return (
-																<td key={topic.id} className="max-w-[128px] px-2 py-2.5">
+																<td key={topic.id} className="max-w-[128px] border-b border-border/70 px-2 py-2.5">
 																	<button
 																		type="button"
 																		onClick={() => setSelectedStudentId(student.id)}
