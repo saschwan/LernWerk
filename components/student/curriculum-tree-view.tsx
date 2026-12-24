@@ -11,6 +11,7 @@ import {
 	Eye,
 	Loader2,
 	Lock,
+	MessageCircleQuestion,
 	Play,
 	RotateCcw,
 	Sparkles,
@@ -29,7 +30,12 @@ export interface CurriculumTreeViewProps {
 	selectedSubjectId: string;
 	onSelectSubject: (subjectId: string) => void;
 	onLaunchTopic: (topicId: string, mode: "teach" | "practice") => void;
+	onAskQuestion?: (topicId: string, question: string) => void;
 	onOpenVisual?: (topic: CurriculumTopic) => void;
+	/** Explicit set of topic IDs assigned by the teacher to the current student. */
+	assignedTopicIds?: ReadonlySet<string>;
+	/** When "assigned", filters the displayed trees down to assigned topics only. */
+	scopeMode?: "assigned" | "all";
 	launchingTopicId?: string | null;
 	readOnly?: boolean;
 }
@@ -172,8 +178,11 @@ function TopicTreeCard({
 	node,
 	subjectHue,
 	expanded,
+	isAssigned,
+	showAssignmentBadge,
 	onToggleExpanded,
 	onLaunchTopic,
+	onAskQuestion,
 	onOpenVisual,
 	launchingTopicId,
 	readOnly,
@@ -181,8 +190,11 @@ function TopicTreeCard({
 	node: CurriculumTreeNode;
 	subjectHue: number;
 	expanded: boolean;
+	isAssigned: boolean;
+	showAssignmentBadge: boolean;
 	onToggleExpanded: () => void;
 	onLaunchTopic: (topicId: string, mode: "teach" | "practice") => void;
+	onAskQuestion?: (topicId: string, question: string) => void;
 	onOpenVisual?: (topic: CurriculumTopic) => void;
 	launchingTopicId?: string | null;
 	readOnly?: boolean;
@@ -195,6 +207,7 @@ function TopicTreeCard({
 		Math.round((node.masteredCount / Math.max(1, node.requiredGoalsToPass)) * 100),
 	);
 	const accentBarColor = node.unlocked ? subjectAccentColor(subjectHue) : "#d8d8d8";
+	const openQuestions = node.topic.openQuestions ?? [];
 
 	const primaryLabel =
 		node.status === "in_progress" || node.status === "struggling"
@@ -205,20 +218,43 @@ function TopicTreeCard({
 
 	return (
 		<article
+			data-testid={`topic-card-${node.topic.id}`}
+			data-assigned={isAssigned ? "true" : "false"}
 			className={cn(
 				"flex flex-col overflow-hidden rounded-2xl border bg-[#ffffff] transition-shadow",
-				node.unlocked
-					? "border-[#e6e0d8] shadow-[0_1px_3px_rgba(24,24,27,0.04)] hover:shadow-[0_6px_18px_rgba(24,24,27,0.06)]"
-					: "border-[#eae5de] bg-[#fcfbf9] opacity-90",
+				isAssigned && showAssignmentBadge
+					? "border-[#3cb7ba]/70 shadow-[0_2px_10px_rgba(41,118,121,0.08)]"
+					: node.unlocked
+						? "border-[#e6e0d8] shadow-[0_1px_3px_rgba(24,24,27,0.04)] hover:shadow-[0_6px_18px_rgba(24,24,27,0.06)]"
+						: "border-[#eae5de] bg-[#fcfbf9] opacity-90",
 			)}
 		>
 			{/* 4px top subject accent bar */}
 			<div className="h-1 w-full shrink-0" style={{ backgroundColor: accentBarColor }} />
 
 			<div className="flex flex-1 flex-col gap-4 p-5">
-				{/* Title + compact status pill */}
+				{/* Title + assignment badge + compact status pill */}
 				<div className="flex items-start justify-between gap-3">
 					<div className="min-w-0 space-y-1">
+						<div className="flex flex-wrap items-center gap-1.5">
+							{showAssignmentBadge && (
+								<span
+									className={cn(
+										"inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold",
+										isAssigned
+											? "border-[#297679]/35 bg-[#ecffff] text-[#1f5c5f]"
+											: "border-[#e5dfd7] bg-[#f7f4f0] text-[#71717a]",
+									)}
+								>
+									{isAssigned ? "Dir zugewiesen" : "Im Lehrplan"}
+								</span>
+							)}
+							{node.topic.category && (
+								<span className="text-[11px] font-medium text-[#71717a]">
+									{node.topic.category}
+								</span>
+							)}
+						</div>
 						<h4 className="text-base font-semibold leading-snug text-[#18181b]">
 							{node.topic.title}
 						</h4>
@@ -324,6 +360,29 @@ function TopicTreeCard({
 					)}
 				</div>
 
+				{/* Guided open questions students can click to ask the AI */}
+				{!readOnly && node.unlocked && openQuestions.length > 0 && onAskQuestion && (
+					<div className="space-y-2 rounded-xl border border-[#d9efef] bg-[#f4fbfb] p-3">
+						<p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1f5c5f]">
+							<MessageCircleQuestion className="h-3.5 w-3.5 shrink-0 text-[#297679]" />
+							Offene Fragen — klicke, um die KI zu fragen:
+						</p>
+						<div className="flex flex-col gap-1.5">
+							{openQuestions.slice(0, 3).map((q) => (
+								<button
+									key={q}
+									type="button"
+									disabled={isLaunching}
+									onClick={() => onAskQuestion(node.topic.id, q)}
+									className="rounded-lg border border-[#cde5e6] bg-white px-2.5 py-1.5 text-left text-xs leading-snug text-[#18181b] transition-colors hover:border-[#297679] hover:bg-[#ecffff] disabled:opacity-50"
+								>
+									„{q}“
+								</button>
+							))}
+						</div>
+					</div>
+				)}
+
 				{/* Gentle unlock notice when locked */}
 				{!node.unlocked && node.blockingParentTitles.length > 0 && (
 					<div className="inline-flex items-center gap-2 rounded-xl border border-[#e5dfd7] bg-[#f5f1ed] px-3 py-2 text-xs text-[#52525b]">
@@ -398,24 +457,50 @@ export function CurriculumTreeView({
 	selectedSubjectId,
 	onSelectSubject,
 	onLaunchTopic,
+	onAskQuestion,
 	onOpenVisual,
+	assignedTopicIds,
+	scopeMode = "all",
 	launchingTopicId = null,
 	readOnly = false,
 }: CurriculumTreeViewProps) {
 	// Expand active or first-root cards cleanly on demand via local toggle map.
 	const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
 
+	const scopedTrees = useMemo(() => {
+		if (scopeMode !== "assigned" || !assignedTopicIds) return trees;
+		return trees
+			.map((tree) => {
+				const levels = tree.levels
+					.map((lvl) => lvl.filter((n) => assignedTopicIds.has(n.topic.id)))
+					.filter((lvl) => lvl.length > 0);
+				if (levels.length === 0) return null;
+				const keptIds = new Set(levels.flat().map((n) => n.topic.id));
+				const nodes = levels.flat();
+				return {
+					...tree,
+					levels,
+					edges: tree.edges.filter((e) => keptIds.has(e.from) && keptIds.has(e.to)),
+					totalTopics: nodes.length,
+					passedTopics: nodes.filter((n) => n.passed).length,
+					totalGoals: nodes.reduce((s, n) => s + n.goals.length, 0),
+					masteredGoals: nodes.reduce((s, n) => s + n.masteredCount, 0),
+				};
+			})
+			.filter((t): t is SubjectCurriculumTree => t !== null);
+	}, [trees, scopeMode, assignedTopicIds]);
+
 	const normalizedSelection =
-		selectedSubjectId && trees.some((t) => t.subject.id === selectedSubjectId)
+		selectedSubjectId && scopedTrees.some((t) => t.subject.id === selectedSubjectId)
 			? selectedSubjectId
 			: "all";
 
 	const visibleTrees = useMemo(
 		() =>
 			normalizedSelection === "all"
-				? trees
-				: trees.filter((t) => t.subject.id === normalizedSelection),
-		[trees, normalizedSelection],
+				? scopedTrees
+				: scopedTrees.filter((t) => t.subject.id === normalizedSelection),
+		[scopedTrees, normalizedSelection],
 	);
 
 	const isNodeExpanded = (node: CurriculumTreeNode): boolean => {
@@ -428,7 +513,7 @@ export function CurriculumTreeView({
 		setExpandedMap((prev) => ({ ...prev, [topicId]: !currentlyExpanded }));
 	};
 
-	if (trees.length === 0) {
+	if (scopedTrees.length === 0) {
 		return (
 			<section className="rounded-3xl border border-[#e6dfd7] bg-[#f5f1ed] p-8 text-center">
 				<div className="mx-auto flex h-11 w-11 items-center justify-center rounded-2xl bg-[#ffffff] text-[#3cb7ba] shadow-xs">
@@ -471,11 +556,11 @@ export function CurriculumTreeView({
 								: "bg-[#f5f1ed] text-[#71717a]",
 						)}
 					>
-						{trees.length}
+						{scopedTrees.length}
 					</span>
 				</button>
 
-				{trees.map((tree) => {
+				{scopedTrees.map((tree) => {
 					const active = normalizedSelection === tree.subject.id;
 					return (
 						<button
@@ -601,14 +686,22 @@ export function CurriculumTreeView({
 											>
 												{levelNodes.map((node) => {
 													const expanded = isNodeExpanded(node);
+													const isAssigned =
+														assignedTopicIds === undefined ||
+														assignedTopicIds.has(node.topic.id);
 													return (
 														<TopicTreeCard
 															key={node.topic.id}
 															node={node}
 															subjectHue={tree.subject.hue}
 															expanded={expanded}
+															isAssigned={isAssigned}
+															showAssignmentBadge={
+																assignedTopicIds !== undefined && scopeMode === "all"
+															}
 															onToggleExpanded={() => toggleNode(node.topic.id, expanded)}
 															onLaunchTopic={onLaunchTopic}
+															onAskQuestion={onAskQuestion}
 															onOpenVisual={onOpenVisual}
 															launchingTopicId={launchingTopicId}
 															readOnly={readOnly}

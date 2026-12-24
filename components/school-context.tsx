@@ -69,8 +69,10 @@ export interface SchoolContextValue {
 	deleteTopic: (topicId: string) => Promise<boolean>;
 	updateStudent: (
 		studentId: string,
-		patch: Partial<Pick<SchoolStudent, "teacherNote" | "weeklyGoalMinutes" | "topicOverrides">>,
+		patch: Partial<Pick<SchoolStudent, "teacherNote" | "weeklyGoalMinutes" | "topicOverrides" | "assignedTopicIds">>,
 	) => Promise<boolean>;
+	applySyllabus: (classId: string, syllabusId: string) => Promise<boolean>;
+	assignTopicToClass: (classId: string, topicId: string, assigned: boolean) => Promise<boolean>;
 	sendImpulse: (studentId: string, topicId: string, message: string) => Promise<boolean>;
 	updateHookConfig: (patch: Partial<AlertHookConfig>) => Promise<boolean>;
 	scanClass: () => Promise<{ scanned: number; alertsCreatedOrUpdated: number } | null>;
@@ -99,6 +101,8 @@ const FALLBACK_CONTEXT: SchoolContextValue = {
 	saveTopic: async () => null,
 	deleteTopic: async () => false,
 	updateStudent: async () => false,
+	applySyllabus: async () => false,
+	assignTopicToClass: async () => false,
 	sendImpulse: async () => false,
 	updateHookConfig: async () => false,
 	scanClass: async () => null,
@@ -575,6 +579,54 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 		[applyDashboard],
 	);
 
+	const applySyllabus = useCallback(
+		async (classId: string, syllabusId: string) => {
+			try {
+				const res = await fetch("/api/school/syllabus", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ action: "apply", classId, syllabusId }),
+				});
+				const data = await readJsonSafe<DashboardPayload>(res);
+				if (!res.ok) {
+					setError(data?.error ?? "Lehrplan konnte nicht angewendet werden.");
+					return false;
+				}
+				applyDashboard(data);
+				setError(null);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Netzwerkfehler beim Anwenden des Lehrplans.");
+				return false;
+			}
+		},
+		[applyDashboard],
+	);
+
+	const assignTopicToClass = useCallback(
+		async (classId: string, topicId: string, assigned: boolean) => {
+			try {
+				const res = await fetch("/api/school/syllabus", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ action: "assign_class_topic", classId, topicId, assigned }),
+				});
+				const data = await readJsonSafe<DashboardPayload>(res);
+				if (!res.ok) {
+					setError(data?.error ?? "Zuweisung konnte nicht gespeichert werden.");
+					return false;
+				}
+				applyDashboard(data);
+				setError(null);
+				return true;
+			} catch (err) {
+				setError(err instanceof Error ? err.message : "Netzwerkfehler bei der Themenzuweisung.");
+				return false;
+			}
+		},
+		[applyDashboard],
+	);
+
 	const updateHookConfig = useCallback(
 		async (patch: Partial<AlertHookConfig>) => {
 			try {
@@ -685,6 +737,8 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 			saveTopic,
 			deleteTopic,
 			updateStudent,
+			applySyllabus,
+			assignTopicToClass,
 			sendImpulse,
 			updateHookConfig,
 			scanClass,
@@ -712,6 +766,8 @@ export function SchoolProvider({ children }: { children: ReactNode }) {
 			saveTopic,
 			deleteTopic,
 			updateStudent,
+			applySyllabus,
+			assignTopicToClass,
 			sendImpulse,
 			updateHookConfig,
 			scanClass,

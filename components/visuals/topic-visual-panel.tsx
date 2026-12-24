@@ -15,6 +15,7 @@ import { ParabolaLab } from "./parabola-lab";
 import { NewtonForcesLab } from "./newton-forces-lab";
 import { PhotosynthesisDiagram } from "./photosynthesis-diagram";
 import { WeimarTimeline } from "./weimar-timeline";
+import { WaterCycleLab } from "./water-cycle-svg";
 
 export interface TopicVisualPanelProps {
 	visualIds?: string[];
@@ -35,6 +36,8 @@ function renderVisualBody(item: VerifiedVisualItem, compact: boolean) {
 			return <PhotosynthesisDiagram compact={compact} />;
 		case "weimar-timeline-svg":
 			return <WeimarTimeline compact={compact} />;
+		case "water-cycle-svg":
+			return <WaterCycleLab compact={compact} />;
 		default:
 			return (
 				<div className="rounded-xl border border-[#e8e8e8] bg-[#fcfbfa] p-4 text-[#09090b] dark:border-border dark:bg-muted/35 dark:text-foreground">

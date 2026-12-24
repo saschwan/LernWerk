@@ -90,7 +90,7 @@ describe("school-auth: hashing, JWT, credentials, isolation, and guards", () => 
 		assert.ok(weberByEmail);
 		assert.equal(weberByEmail.role, "teacher");
 		assert.equal(weberByEmail.displayName, "Frau Dr. Weber");
-		assert.equal(weberByEmail.classId, "cls_9b");
+		assert.equal(weberByEmail.classId, "cls_4b");
 
 		const weberByAlias = await serverAuth.authenticateCredentials("  weber  ", "lehrer123");
 		assert.ok(weberByAlias);
@@ -99,20 +99,20 @@ describe("school-auth: hashing, JWT, credentials, isolation, and guards", () => 
 		const keller = await serverAuth.authenticateCredentials("keller", "lehrer123");
 		assert.ok(keller);
 		assert.equal(keller.role, "teacher");
-		assert.equal(keller.classId, "class_7a");
+		assert.equal(keller.classId, "class_5a");
 
-		// Valid students (Klasse 9b + Klasse 8c)
+		// Valid students (Klasse 4b + Klasse 4a)
 		const mia = await serverAuth.authenticateCredentials("MiA", "1234");
 		assert.ok(mia);
 		assert.equal(mia.role, "student");
 		assert.equal(mia.studentId, "stu_mia");
-		assert.equal(mia.classId, "cls_9b");
+		assert.equal(mia.classId, "cls_4b");
 
 		const lena = await serverAuth.authenticateCredentials("lena", "1234");
 		assert.ok(lena);
 		assert.equal(lena.role, "student");
 		assert.equal(lena.studentId, "stu_lena");
-		assert.equal(lena.classId, "class_8c");
+		assert.equal(lena.classId, "class_4a");
 
 		// Wrong password/PIN or unknown username -> null
 		assert.equal(await serverAuth.authenticateCredentials("weber@schule.ch", "falsch"), null);

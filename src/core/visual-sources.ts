@@ -21,7 +21,8 @@ export type VisualComponentKey =
 	| "parabola-lab"
 	| "newton-forces-lab"
 	| "photosynthesis-svg"
-	| "weimar-timeline-svg";
+	| "weimar-timeline-svg"
+	| "water-cycle-svg";
 
 export interface VerifiedVisualServiceConfig {
 	id: VerifiedVisualProviderId;
@@ -116,6 +117,108 @@ export const DEFAULT_VERIFIED_VISUAL_SERVICES: readonly VerifiedVisualServiceCon
 ];
 
 export const CURATED_VERIFIED_VISUALS: readonly VerifiedVisualItem[] = [
+	{
+		id: "vis_water_cycle",
+		provider: "lernwerk-local",
+		providerLabel: "Zebis.ch · MeteoSchweiz",
+		title: "Wasserkreislauf-Labor (Alpen & Wetter)",
+		subtitle: "Erforsche Verdunstung, Wolkenbildung, Regen/Schnee und Grundwasser mit interaktiven Reglern.",
+		subjectId: "subj_nmg",
+		topicKeywords: [
+			"wasserkreislauf",
+			"wasser",
+			"verdunstung",
+			"kondensation",
+			"wolken",
+			"niederschlag",
+			"regen",
+			"schnee",
+			"grundwasser",
+			"wetter",
+		],
+		kind: "interactive-sim",
+		componentKey: "water-cycle-svg",
+		sourceUrl: "https://www.zebis.ch/suche?search=Wasserkreislauf",
+		attribution: "LernWerk Interaktives Labor · Fachreferenz Zebis.ch & MeteoSchweiz",
+		license: "CC BY-SA 4.0",
+		verified: true,
+		priority: 10,
+	},
+	{
+		id: "vis_ref_zahlenraum",
+		provider: "zebis",
+		providerLabel: "Zebis.ch · Schweizer Zahlenbuch",
+		title: "Stellenwerttafel & Zahlenstrahl bis 1'000'000",
+		subtitle: "Geprüfte Primarschul-Übungen zu Stellenwerten, Runden und halbschriftlichem Rechnen (LP21).",
+		subjectId: "subj_mathe",
+		topicKeywords: [
+			"zahlenraum",
+			"million",
+			"stellenwert",
+			"zahlenstrahl",
+			"runden",
+			"addition",
+			"subtraktion",
+			"multiplikation",
+			"division",
+			"grössen",
+		],
+		kind: "verified-reference",
+		sourceUrl: "https://www.zebis.ch/suche?search=Zahlenraum+1000000",
+		attribution: "Zebis.ch — Primarschule Mathematik (Lehrplan 21)",
+		license: "Zebis Bildungsressource",
+		verified: true,
+		priority: 15,
+	},
+	{
+		id: "vis_ref_stromkreis",
+		provider: "phet",
+		providerLabel: "PhET Colorado · Zebis.ch",
+		title: "Stromkreis-Baukasten: Gleichstrom (PhET)",
+		subtitle: "Geprüfte Simulation zu Batterie, Kabel, Schalter, Lämpchen sowie Leitern und Nichtleitern.",
+		subjectId: "subj_nmg",
+		topicKeywords: [
+			"strom",
+			"stromkreis",
+			"stromkreise",
+			"batterie",
+			"lämpchen",
+			"schalter",
+			"leiter",
+			"nichtleiter",
+		],
+		kind: "verified-reference",
+		sourceUrl: "https://phet.colorado.edu/de/simulations/circuit-construction-kit-dc",
+		attribution: "PhET Interactive Simulations, University of Colorado Boulder",
+		license: "CC BY 4.0",
+		verified: true,
+		priority: 15,
+	},
+	{
+		id: "vis_ref_schweiz_karte",
+		provider: "zebis",
+		providerLabel: "Zebis.ch · swisstopo",
+		title: "Schweizer Schulkarte: Kantone, Flüsse & Landschaften",
+		subtitle: "Geprüfte Kartenmaterialien zu Jura, Mittelland, Alpen, Himmelsrichtungen und Legende.",
+		subjectId: "subj_nmg",
+		topicKeywords: [
+			"schweiz",
+			"kanton",
+			"karte",
+			"karten",
+			"alpen",
+			"mittelland",
+			"jura",
+			"himmelsrichtungen",
+			"legende",
+		],
+		kind: "verified-reference",
+		sourceUrl: "https://www.zebis.ch/suche?search=Schweiz+Karte+4.+Klasse",
+		attribution: "Zebis.ch & swisstopo Schulkarten (Lehrplan 21)",
+		license: "Zebis Bildungsressource",
+		verified: true,
+		priority: 15,
+	},
 	{
 		id: "vis_parabola_lab",
 		provider: "lernwerk-local",

@@ -862,7 +862,7 @@ export function GraphChromeRow({
 	changeSettings: (update: (cur: RenderSettings) => RenderSettings) => void;
 	/** Opens the chain table overlay (the chains-overlay plan,
 	 *  2026-09-29). */
-	onOpenChains: () => void;
+	onOpenChains?: () => void;
 	/** Hide the notes/files import control (e.g. in student mode). */
 	hideNotesImport?: boolean;
 	locale?: Locale;
@@ -900,8 +900,9 @@ export function GraphChromeRow({
 				</div>
 			)}
 			{/* The chain table (chains overlay, owner plan 2026-09-29). Own
-			    container (36px band), between the search and Import. */}
-			<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
+			    container (36px band), between the search and Import. Hidden when graph is empty. */}
+			{onOpenChains && (
+				<div className="graph-chrome-fade-in shrink-0 rounded-xl border bg-card/85 px-1 py-[3px] shadow-lg backdrop-blur">
 					<Hint label={isDe ? "Alle Argumentationsketten" : "Every reasoning chain"} side="bottom">
 						<button
 							type="button"
@@ -914,6 +915,7 @@ export function GraphChromeRow({
 						</button>
 					</Hint>
 				</div>
+			)}
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered unless explicitly hidden (e.g. student mode). */}
 			{!hideNotesImport && <NotesImportControl importing={importing} onImportFiles={onImportFiles} />}
@@ -940,27 +942,52 @@ export function GraphChromeRow({
 const NODE_CARD_TYPE = "[--font-prose:var(--font-ui)] " +
 	"[&_[data-streamdown=inline-code]]:[font-size:inherit] [&_[data-streamdown=inline-code]]:[color:inherit]";
 /** The empty graph keeps the first action clear without zero-valued statistics. */
-export function GraphEmptyState({ locale }: { locale?: Locale } = {}) {
+export function GraphEmptyState({
+	locale,
+	studentName,
+	isStudentView = false,
+}: {
+	locale?: Locale;
+	studentName?: string | null;
+	isStudentView?: boolean;
+} = {}) {
 	const isDe = useGraphLocale(locale) === "de";
 	return (
 		<div className="flex h-full w-full items-center justify-center px-4">
-			<div className="flex flex-col items-center gap-3 text-center text-muted-foreground">
-				<WaypointsIcon className="size-10 opacity-40" strokeWidth={1.25} />
-				<div className="text-lg font-medium text-foreground">
-					{isDe ? "Wissensgraph" : "Knowledge graph"}
+			<div className="flex max-w-md flex-col items-center gap-3 rounded-2xl border border-border bg-card/80 px-7 py-8 text-center text-muted-foreground shadow-sm">
+				<WaypointsIcon className="size-10 text-[#297679] opacity-80" strokeWidth={1.5} />
+				<div className="font-title text-xl font-bold text-foreground">
+					{studentName
+						? isDe
+							? isStudentView
+								? `Dein Wissensgraph ist noch leer`
+								: `Wissensgraph von ${studentName}`
+							: isStudentView
+								? "Your knowledge graph is empty"
+								: `${studentName}'s knowledge graph`
+						: isDe
+							? "Wissensgraph"
+							: "Knowledge graph"}
 				</div>
-				<div className="max-w-sm text-sm">
+				<div className="text-sm leading-relaxed">
 					<p>
-						{isDe
-							? "Starte eine Lernsitzung oder wähle ein Thema aus deinem Lernplan."
-							: "Start a session to begin learning."}
-					</p>
-					<p className="mt-1 text-xs">
-						{isDe
-							? "Material kannst du über die Büroklammer oder per Drag-and-Drop anhängen."
-							: "Attach your material with the paperclip or drag and drop."}
+						{studentName && !isStudentView
+							? isDe
+								? `${studentName} hat noch keine Wissensknoten gesammelt. Sobald die erste Lektion gestartet wird, wächst hier der persönliche Wissensgraph.`
+								: `${studentName} has not collected any knowledge nodes yet.`
+							: isDe
+								? "Sobald du eine Lektion startest und Fragen beantwortest, wächst hier dein persönlicher Wissensgraph."
+								: "Start a lesson from your learning plan to grow your personal knowledge graph."}
 					</p>
 				</div>
+				{isStudentView && (
+					<Link
+						href="/lernen"
+						className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-[#297679] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#1f5c5f]"
+					>
+						{isDe ? "Zum Lernplan" : "Go to learning plan"}
+					</Link>
+				)}
 			</div>
 		</div>
 	);
@@ -1022,6 +1049,10 @@ export function GraphView({
 	locale,
 	initialCategoryId = null,
 	initialNodeId = null,
+	studentId = null,
+	classId = null,
+	studentName = null,
+	isStudentView = false,
 }: {
 	/** Where the folder filter control portals: the home header's top-left
 	 *  chrome, after the sidebar toggle. Absent → no folder filter control. */
@@ -1043,6 +1074,14 @@ export function GraphView({
 	initialCategoryId?: string | null;
 	/** Optional deep-link node target (`?knoten=<nodeId>`). */
 	initialNodeId?: string | null;
+	/** Optional student filter (`?studentId=<id>`) for per-student Knowledge Graphs. */
+	studentId?: string | null;
+	/** Optional class filter (`?classId=<id>`) when viewing a whole class. */
+	classId?: string | null;
+	/** Optional display name of the student whose graph is currently shown. */
+	studentName?: string | null;
+	/** Whether the current viewer is a student viewing their own personal graph. */
+	isStudentView?: boolean;
 }) {
 	const effectiveLocale = useGraphLocale(locale);
 	const isDe = effectiveLocale === "de";
@@ -1179,7 +1218,13 @@ export function GraphView({
 	}, [chainSelectOpen]);
 	useEffect(() => {
 		let cancelled = false;
-		fetch("/api/graph")
+		const params = new URLSearchParams();
+		if (studentId) params.set("studentId", studentId);
+		else if (classId) params.set("classId", classId);
+		const qs = params.toString();
+		const endpoint = qs ? `/api/graph?${qs}` : "/api/graph";
+		setSelected(null);
+		fetch(endpoint)
 			.then((res) => {
 				if (!res.ok) throw new Error(`Graph request failed (${res.status})`);
 				return res.json() as Promise<GraphSnapshot>;
@@ -1194,7 +1239,7 @@ export function GraphView({
 		return () => {
 			cancelled = true;
 		};
-	}, [refreshTick]);
+	}, [refreshTick, studentId, classId]);
 
 	// Notes import (the format-agnostic front door): file picker → POST
 	// /api/graph/import; the runs surface in the status chips below, and the
@@ -1920,7 +1965,11 @@ export function GraphView({
 					{isDe ? "Wissensgraph konnte nicht geladen werden." : "Unable to load knowledge graph."}
 				</div>
 			) : isEmpty ? (
-				<GraphEmptyState locale={effectiveLocale} />
+				<GraphEmptyState
+					locale={effectiveLocale}
+					studentName={studentName}
+					isStudentView={isStudentView}
+				/>
 			) : (
 				<div ref={containerRef} className="relative h-full w-full">
 					{/* THE single canvas: every layer (hulls, edges, nodes, both
@@ -2055,7 +2104,7 @@ export function GraphView({
 					onImportFiles={onImportFiles}
 					settings={settings}
 					changeSettings={changeSettings}
-					onOpenChains={() => setChainsOpen(true)}
+					onOpenChains={isEmpty ? undefined : () => setChainsOpen(true)}
 					hideNotesImport={hideNotesImport}
 					locale={effectiveLocale}
 				/>

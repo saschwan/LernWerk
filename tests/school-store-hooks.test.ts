@@ -54,14 +54,14 @@ describe("school store, services, and diagnostic hooks", () => {
 	it("seeds the demo classroom with valid chats, graph ledgers, folders, and alerts", () => {
 		const seeded = seedDemoClassroom(new Date("2026-12-24T12:00:00Z"));
 		assert.equal(seeded.seededDemo, true);
-		assert.equal(seeded.students.filter((s) => s.classId === "cls_9b").length, 5);
-		assert.equal(seeded.topics.filter((t) => t.classId === "cls_9b").length, 8);
+		assert.equal(seeded.students.filter((s) => s.classId === "cls_4b").length, 5);
+		assert.equal(seeded.topics.filter((t) => t.classId === "cls_4b").length, 13);
 		assert.equal(seeded.alerts.length, 3);
 
 		// Persisted on disk and readable via schoolStore
 		const fromDisk = schoolStore.readSchoolState();
 		assert.ok(fromDisk);
-		assert.equal(fromDisk.students.filter((s) => s.classId === "cls_9b").length, 5);
+		assert.equal(fromDisk.students.filter((s) => s.classId === "cls_4b").length, 5);
 
 		// Demo chats readable via chatStore
 		const miaChat = stores.chatStore.getChat("chat_demo_mia_mathe");
@@ -71,8 +71,8 @@ describe("school store, services, and diagnostic hooks", () => {
 
 		// Demo graph readable via graphStore & core/graph.ts getGraph
 		const graph = getGraph(stores.graphStore);
-		assert.equal(graph.nodes.length, 24);
-		assert.equal(graph.chains.length, 18);
+		assert.equal(graph.nodes.length, 28);
+		assert.equal(graph.chains.length, 14);
 
 		// Subject folders written to sourceOrganizationStore
 		const org = stores.sourceOrganizationStore.read();
@@ -99,26 +99,26 @@ describe("school store, services, and diagnostic hooks", () => {
 
 		const first = launchStudentTopicSession({
 			studentId: "stu_klara",
-			topicId: "top_physik_newton",
+			topicId: "top_4b_nmg_wasser",
 			mode: "teach",
 		});
 		assert.equal(first.reused, false);
 		assert.equal(first.student.id, "stu_klara");
-		assert.equal(first.topic.id, "top_physik_newton");
+		assert.equal(first.topic.id, "top_4b_nmg_wasser");
 
 		const createdChat = stores.chatStore.getChat(first.chatId);
 		assert.ok(createdChat);
-		assert.equal(createdChat.title, "Newtonsche Gesetze & Kräftegleichgewicht — Klara Hofstetter");
+		assert.equal(createdChat.title, "Wasserkreislauf & Wetter — Klara Hofstetter");
 		assert.equal(createdChat.settings?.model?.id, "claude-sonnet-4-5");
 		assert.equal(createdChat.settings?.thinkingLevel, "medium");
 
 		const org = stores.sourceOrganizationStore.read();
-		assert.equal(org.placements[first.chatId]?.folderId, "folder_subj_physik");
+		assert.equal(org.placements[first.chatId]?.folderId, "folder_subj_nmg");
 
 		// Second call reuses the exact same session
 		const second = launchStudentTopicSession({
 			studentId: "stu_klara",
-			topicId: "top_physik_newton",
+			topicId: "top_4b_nmg_wasser",
 			mode: "teach",
 		});
 		assert.equal(second.reused, true);
@@ -127,7 +127,7 @@ describe("school store, services, and diagnostic hooks", () => {
 		// Practice mode creates a separate practice session
 		const practice = launchStudentTopicSession({
 			studentId: "stu_klara",
-			topicId: "top_physik_newton",
+			topicId: "top_4b_nmg_wasser",
 			mode: "practice",
 		});
 		assert.equal(practice.reused, false);
@@ -137,18 +137,18 @@ describe("school store, services, and diagnostic hooks", () => {
 
 	it("resolves SchoolPromptContext including student overrides, impulses, and open alerts", () => {
 		updateStudentProfile("stu_mia", {
-			teacherNote: "Fokus auf Vorzeichen-Checks",
+			teacherNote: "Fokus auf Borgen-Checks",
 			topicOverrides: {
-				top_mathe_quad: {
+				top_4b_ma_addsub: {
 					difficultyOverride: "basis",
-					extraHint: "Wertetabelle zuerst anlegen lassen.",
+					extraHint: "Stellenwerttafel zuerst anlegen lassen.",
 				},
 			},
 		});
 		addTeacherImpulse(
 			"stu_mia",
-			"top_mathe_quad",
-			"Bitte mit einem ganz kleinen Zahlenbeispiel für (x - 2)² starten.",
+			"top_4b_ma_addsub",
+			"Bitte mit einem ganz kleinen Geldschein-Beispiel für 53 − 18 starten.",
 			{ acknowledgeRelatedAlerts: false },
 		);
 
@@ -156,22 +156,22 @@ describe("school store, services, and diagnostic hooks", () => {
 		assert.ok(ctx);
 		assert.equal(ctx.locale, "de");
 		assert.equal(ctx.studentName, "Mia Weber");
-		assert.equal(ctx.topicTitle, "Quadratische Funktionen & Scheitelpunktform");
+		assert.equal(ctx.topicTitle, "Schriftliche Addition & Subtraktion");
 		assert.equal(ctx.subjectName, "Mathematik");
-		assert.equal(ctx.gradeLevel, "9. Klasse");
+		assert.equal(ctx.gradeLevel, "4. Klasse");
 		assert.equal(ctx.difficulty, "basis");
-		assert.match(ctx.pedagogicalHints ?? "", /Wertetabelle zuerst anlegen lassen\./);
-		assert.equal(ctx.studentProfileNote, "Fokus auf Vorzeichen-Checks");
+		assert.match(ctx.pedagogicalHints ?? "", /Stellenwerttafel zuerst anlegen lassen\./);
+		assert.equal(ctx.studentProfileNote, "Fokus auf Borgen-Checks");
 		assert.equal(ctx.teacherImpulses?.length, 1);
-		assert.match(ctx.teacherImpulses?.[0]?.message ?? "", /\(x - 2\)²/);
+		assert.match(ctx.teacherImpulses?.[0]?.message ?? "", /53 − 18/);
 	});
 
 	it("handles manual help requests, alert evaluation, escalation reopening, and alert resolution with impulse", () => {
 		const helpAlert = createManualHelpAlert({
 			studentId: "stu_klara",
-			topicId: "top_mathe_quad",
+			topicId: "top_4b_ma_addsub",
 			chatId: "chat_demo_klara_mathe",
-			message: "Ich verstehe die quadratische Ergänzung gerade überhaupt nicht.",
+			message: "Ich verstehe das Borgen über Nullen gerade überhaupt nicht.",
 		});
 		assert.equal(helpAlert.severity, "kritisch");
 		assert.deepEqual(helpAlert.signals, ["help_requested"]);
@@ -181,35 +181,35 @@ describe("school store, services, and diagnostic hooks", () => {
 		const resolved = updateAlertStatus(helpAlert.id, {
 			status: "resolved",
 			teacherNote: "Kurz am Tisch geklärt, jetzt wieder sicher.",
-			sendImpulse: "Noch eine einfache Übungsaufgabe mit geradem p stellen.",
+			sendImpulse: "Noch eine einfache Übungsaufgabe ohne Null stellen.",
 		});
 		assert.equal(resolved.alert.status, "resolved");
 		assert.equal(resolved.alert.teacherNote, "Kurz am Tisch geklärt, jetzt wieder sicher.");
 		assert.ok(resolved.impulse);
 
-		// Acknowledge Jonas's alert and verify re-evaluating at the same severity preserves status & note
+		// Acknowledge Lukas's alert and verify re-evaluating at the same severity preserves status & note
 		const stateBefore = schoolStore.readSchoolState()!;
-		const jonasAlert = stateBefore.alerts.find((a) => a.studentId === "stu_jonas")!;
-		updateAlertStatus(jonasAlert.id, {
+		const lukasAlert = stateBefore.alerts.find((a) => a.studentId === "stu_lukas")!;
+		updateAlertStatus(lukasAlert.id, {
 			status: "acknowledged",
 			teacherNote: "Beobachte ich weiter",
 		});
 
-		const reEvaluated = evaluateSessionForAlerts("chat_demo_jonas_bio", {
+		const reEvaluated = evaluateSessionForAlerts("chat_demo_lukas_zahlen", {
 			nowMs: Date.parse("2026-12-24T12:00:00Z"),
 		});
 		assert.ok(reEvaluated);
-		assert.equal(reEvaluated.id, jonasAlert.id);
+		assert.equal(reEvaluated.id, lukasAlert.id);
 		assert.equal(reEvaluated.status, "acknowledged");
 		assert.equal(reEvaluated.teacherNote, "Beobachte ich weiter");
 
 		// Lower severity manually so next evaluation escalates and reopens it
 		const tweaked = schoolStore.readSchoolState()!;
-		const idx = tweaked.alerts.findIndex((a) => a.id === jonasAlert.id);
+		const idx = tweaked.alerts.findIndex((a) => a.id === lukasAlert.id);
 		tweaked.alerts[idx] = { ...tweaked.alerts[idx]!, severity: "hinweis", status: "acknowledged" };
 		schoolStore.writeSchoolState(tweaked);
 
-		const escalated = evaluateSessionForAlerts("chat_demo_jonas_bio", {
+		const escalated = evaluateSessionForAlerts("chat_demo_lukas_zahlen", {
 			nowMs: Date.parse("2026-12-24T12:00:00Z"),
 		});
 		assert.ok(escalated);
@@ -258,8 +258,8 @@ describe("school store, services, and diagnostic hooks", () => {
 		// Reset restores fresh demo state cleanly without duplicating graph nodes
 		const reset = resetDemoClassroom(new Date("2026-12-24T12:00:00Z"));
 		assert.equal(reset.activeRole, "teacher");
-		assert.equal(reset.topics.filter((t) => t.classId === "cls_9b").length, 8);
-		assert.equal(getGraph(stores.graphStore).nodes.length, 24);
-		assert.equal(getGraph(stores.graphStore).chains.length, 18);
+		assert.equal(reset.topics.filter((t) => t.classId === "cls_4b").length, 13);
+		assert.equal(getGraph(stores.graphStore).nodes.length, 28);
+		assert.equal(getGraph(stores.graphStore).chains.length, 14);
 	});
 });

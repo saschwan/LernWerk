@@ -1,5 +1,6 @@
 import {
 	effectiveTopicReleaseStatus,
+	isTopicAssignedToStudent,
 	type ClassOverview,
 	type CurriculumTopic,
 	type SchoolState,
@@ -36,13 +37,17 @@ export function computeStudentInsights(
 	state: SchoolState,
 	overview: ClassOverview | null,
 ): StudentInsights {
-	const classTopics = (
+	const allClassTopics = (
 		student.classId
 			? state.topics.filter((topic) => topic.classId === student.classId)
 			: state.topics
 	)
 		.slice()
 		.sort((a, b) => a.order - b.order);
+	const assignedTopics = allClassTopics.filter((topic) =>
+		isTopicAssignedToStudent(student, topic.id),
+	);
+	const classTopics = assignedTopics.length > 0 ? assignedTopics : allClassTopics;
 
 	const matrixRow = overview?.matrix[student.id];
 	const linkedTopicIds = new Set<string>();

@@ -9,6 +9,7 @@ import type { SchoolPromptContext } from "../agent/school-prompts.ts";
 import type { ChatRecord } from "../core/contracts/chat.ts";
 import { emit } from "../core/events.ts";
 import { buildDemoClassroomSeed } from "../core/school-seed.ts";
+import { instantiateSyllabusForClass } from "../core/syllabus.ts";
 import {
 	computeClassOverview,
 	createEmptySchoolState,
@@ -344,6 +345,7 @@ export interface TopicUpsertInput {
 	goals?: CurriculumGoal[];
 	requiredGoalsToPass?: number;
 	visualIds?: string[];
+	openQuestions?: string[];
 }
 
 const VALID_DIFFICULTIES = new Set<TopicDifficulty>(["basis", "mittel", "erweitert"]);
@@ -409,6 +411,7 @@ export function createOrUpdateTopic(input: TopicUpsertInput): { state: SchoolSta
 
 	const goals = input.goals !== undefined ? normalizeTopicGoals(input.goals) : existing?.goals;
 	const visualIds = input.visualIds !== undefined ? normalizeVisualIds(input.visualIds) : existing?.visualIds;
+	const openQuestions = input.openQuestions !== undefined ? normalizeVisualIds(input.openQuestions) : existing?.openQuestions;
 	const maxGoals = goals ? goals.length : 50;
 	const rawRequired =
 		typeof input.requiredGoalsToPass === "number" && Number.isFinite(input.requiredGoalsToPass)
@@ -441,6 +444,7 @@ export function createOrUpdateTopic(input: TopicUpsertInput): { state: SchoolSta
 		...(goals ? { goals } : {}),
 		...(requiredGoalsToPass !== undefined ? { requiredGoalsToPass } : {}),
 		...(visualIds ? { visualIds } : {}),
+		...(openQuestions ? { openQuestions } : {}),
 		createdAt: existing?.createdAt ?? nowIso,
 		updatedAt: nowIso,
 	};
@@ -566,6 +570,7 @@ export function addStudentToClass(
 export interface StudentProfilePatch {
 	teacherNote?: string;
 	weeklyGoalMinutes?: number;
+	assignedTopicIds?: string[];
 	topicOverrides?: Record<string, StudentTopicOverride | null>;
 }
 
@@ -589,12 +594,27 @@ export function updateStudentProfile(
 		}
 	}
 
+	const validClassTopicIds = new Set(
+		state.topics.filter((t) => t.classId === current.classId).map((t) => t.id),
+	);
+	const nextAssignedTopicIds = Array.isArray(patch.assignedTopicIds)
+		? Array.from(
+				new Set(
+					patch.assignedTopicIds
+						.filter((id): id is string => typeof id === "string" && id.trim().length > 0)
+						.map((id) => id.trim())
+						.filter((id) => validClassTopicIds.size === 0 || validClassTopicIds.has(id)),
+				),
+			)
+		: undefined;
+
 	const student: SchoolStudent = {
 		...current,
 		...(typeof patch.teacherNote === "string" ? { teacherNote: patch.teacherNote } : {}),
 		...(typeof patch.weeklyGoalMinutes === "number" && Number.isFinite(patch.weeklyGoalMinutes)
 			? { weeklyGoalMinutes: Math.max(10, Math.min(600, Math.round(patch.weeklyGoalMinutes))) }
 			: {}),
+		...(nextAssignedTopicIds !== undefined ? { assignedTopicIds: nextAssignedTopicIds } : {}),
 		topicOverrides: nextOverrides,
 	};
 
@@ -603,7 +623,116 @@ export function updateStudentProfile(
 
 	const next: SchoolState = { ...state, students, updatedAt: new Date().toISOString() };
 	schoolStore.writeSchoolState(next);
+	emit("school-changed", {});
 	return { state: next, student };
+}
+
+/**
+ * Apply a Swiss syllabus preset (e.g. "lp21-ch-4" or "lp21-ch-5") to a class:
+ * adds missing subjects, replaces/populates the class's syllabus topics, and
+ * optionally assigns recommended starter topics to students who have none yet.
+ */
+export function applySyllabusToClass(params: {
+	classId: string;
+	syllabusId: string;
+}): { state: SchoolState; addedTopicsCount: number } {
+	const state = ensureSchoolState();
+	const clsIdx = state.classes.findIndex((c) => c.id === params.classId);
+	if (clsIdx < 0) throw new Error(`Klasse nicht gefunden: ${params.classId}`);
+
+	const nowIso = new Date().toISOString();
+	const instantiated = instantiateSyllabusForClass({
+		presetId: params.syllabusId,
+		classId: params.classId,
+		nowIso,
+	});
+	if (!instantiated) {
+		throw new Error(`Lehrplan nicht gefunden: ${params.syllabusId}`);
+	}
+
+	const existingSubjectsById = new Map(state.subjects.map((s) => [s.id, s]));
+	const nextSubjects = [...state.subjects];
+	for (const subj of instantiated.subjects) {
+		if (!existingSubjectsById.has(subj.id)) {
+			nextSubjects.push(subj);
+			existingSubjectsById.set(subj.id, subj);
+		}
+	}
+
+	const otherClassTopics = state.topics.filter((t) => t.classId !== params.classId);
+	const nextTopics = [...otherClassTopics, ...instantiated.topics];
+
+	const nextClasses = [...state.classes];
+	const currentClass = nextClasses[clsIdx]!;
+	nextClasses[clsIdx] = {
+		...currentClass,
+		syllabusId: instantiated.preset.id,
+		gradeLevel: currentClass.gradeLevel || instantiated.preset.gradeLevel,
+		subjectIds: Array.from(
+			new Set([...currentClass.subjectIds, ...instantiated.subjects.map((s) => s.id)]),
+		),
+	};
+
+	const starterTopicIds = instantiated.topics
+		.filter((t) => t.releaseStatus === "recommended")
+		.slice(0, 3)
+		.map((t) => t.id);
+	const fallbackStarter =
+		starterTopicIds.length > 0
+			? starterTopicIds
+			: instantiated.topics.slice(0, 3).map((t) => t.id);
+
+	const validNewIds = new Set(instantiated.topics.map((t) => t.id));
+	const nextStudents = state.students.map((s) => {
+		if (s.classId !== params.classId) return s;
+		const kept = (s.assignedTopicIds ?? []).filter((id) => validNewIds.has(id));
+		return {
+			...s,
+			assignedTopicIds: kept.length > 0 ? kept : fallbackStarter,
+		};
+	});
+
+	const next: SchoolState = {
+		...state,
+		classes: nextClasses,
+		subjects: nextSubjects,
+		topics: nextTopics,
+		students: nextStudents,
+		updatedAt: nowIso,
+	};
+	schoolStore.writeSchoolState(next);
+	emit("school-changed", {});
+	return { state: next, addedTopicsCount: instantiated.topics.length };
+}
+
+/** Assign or unassign a single syllabus topic across all students in a class. */
+export function assignTopicToClass(params: {
+	classId: string;
+	topicId: string;
+	assigned: boolean;
+}): { state: SchoolState } {
+	const state = ensureSchoolState();
+	const topic = state.topics.find((t) => t.id === params.topicId && t.classId === params.classId);
+	if (!topic) throw new Error(`Thema nicht gefunden: ${params.topicId}`);
+
+	const classTopicIds = state.topics.filter((t) => t.classId === params.classId).map((t) => t.id);
+	const nextStudents = state.students.map((s) => {
+		if (s.classId !== params.classId) return s;
+		const base = s.assignedTopicIds ?? classTopicIds;
+		const set = new Set(base);
+		if (params.assigned) set.add(params.topicId);
+		else set.delete(params.topicId);
+		return { ...s, assignedTopicIds: Array.from(set) };
+	});
+
+	const next: SchoolState = {
+		...state,
+		students: nextStudents,
+		updatedAt: new Date().toISOString(),
+	};
+	schoolStore.writeSchoolState(next);
+	emit("school-changed", {});
+	return { state: next };
 }
 
 export interface AddTeacherImpulseOptions {

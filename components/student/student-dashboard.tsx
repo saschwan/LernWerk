@@ -5,16 +5,20 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
 	Award,
+	BookOpen,
 	Check,
 	Compass,
 	Flame,
 	Loader2,
+	MessageCircleQuestion,
 	Network,
 	RefreshCw,
 	Sparkles,
 } from "lucide-react";
 import {
 	buildSubjectCurriculumTrees,
+	getSyllabusPreset,
+	isTopicAssignedToStudent,
 	type CurriculumTopic,
 	type CurriculumTreeNode,
 	type SchoolSubject,
@@ -69,6 +73,7 @@ export function StudentDashboard() {
 	} = useSchool();
 
 	const [selectedSubjectId, setSelectedSubjectId] = useState<string>("all");
+	const [scopeMode, setScopeMode] = useState<"assigned" | "all">("assigned");
 	const [launchingTopicId, setLaunchingTopicId] = useState<string | null>(null);
 	const [launchError, setLaunchError] = useState<string | null>(null);
 	const [visualModalTopic, setVisualModalTopic] =
@@ -104,9 +109,29 @@ export function StudentDashboard() {
 		[curriculumTrees],
 	);
 
+	const assignedTopicIdSet = useMemo(() => {
+		if (!activeStudent) return new Set<string>();
+		return new Set(
+			allTreeNodes
+				.filter((node) => isTopicAssignedToStudent(activeStudent, node.topic.id))
+				.map((node) => node.topic.id),
+		);
+	}, [activeStudent, allTreeNodes]);
+
+	const assignedNodes = useMemo(
+		() => allTreeNodes.filter((n) => assignedTopicIdSet.has(n.topic.id)),
+		[allTreeNodes, assignedTopicIdSet],
+	);
+
+	const activeSyllabus = useMemo(
+		() => (activeClass?.syllabusId ? getSyllabusPreset(activeClass.syllabusId) ?? null : null),
+		[activeClass?.syllabusId],
+	);
+
 	const nextNode = useMemo(
-		() => pickNextUnlockedNode(allTreeNodes),
-		[allTreeNodes],
+		() =>
+			pickNextUnlockedNode(assignedNodes.length > 0 ? assignedNodes : allTreeNodes),
+		[assignedNodes, allTreeNodes],
 	);
 
 	const studentSummary = useMemo(() => {
@@ -137,14 +162,20 @@ export function StudentDashboard() {
 	}, [activeStudent, topicsById]);
 
 	const handleLaunch = useCallback(
-		async (topicId: string, mode: LaunchMode) => {
+		async (topicId: string, mode: LaunchMode, initialQuestion?: string) => {
 			if (launchingTopicId) return;
 			setLaunchingTopicId(topicId);
 			setLaunchError(null);
 			try {
 				const result = await launchTopicSession({ topicId, mode });
 				if (result?.chatId) {
-					router.push(`/chat/${result.chatId}`);
+					if (initialQuestion?.trim()) {
+						const q = encodeURIComponent(initialQuestion.trim());
+						const param = result.reused ? `ask=${q}` : `prompt=${q}`;
+						router.push(`/chat/${result.chatId}?${param}`);
+					} else {
+						router.push(`/chat/${result.chatId}`);
+					}
 				} else {
 					setLaunchError(
 						"Die Lernsitzung konnte gerade nicht geöffnet werden. Bitte versuche es gleich noch einmal.",
@@ -261,12 +292,13 @@ export function StudentDashboard() {
 	}
 
 	const firstName = activeStudent.name.split(/\s+/)[0] || activeStudent.name;
-	const masteredGoals = curriculumTrees.reduce(
-		(sum, tree) => sum + tree.masteredGoals,
+	const progressNodes = assignedNodes.length > 0 ? assignedNodes : allTreeNodes;
+	const masteredGoals = progressNodes.reduce(
+		(sum, node) => sum + node.masteredCount,
 		0,
 	);
-	const totalGoals = curriculumTrees.reduce(
-		(sum, tree) => sum + tree.totalGoals,
+	const totalGoals = progressNodes.reduce(
+		(sum, node) => sum + node.goals.length,
 		0,
 	);
 	const activeMinutes = studentSummary?.activeMinutes ?? 0;
@@ -288,9 +320,9 @@ export function StudentDashboard() {
 
 	const heroSubtitle = isBrandNewStudent
 		? activeClass
-			? `Willkommen in ${activeClass.name} — wähle deinen ersten Baustein im Lehrplan-Baum.`
-			: "Willkommen — wähle deinen ersten Baustein im Lehrplan-Baum."
-		: "Dein nächster Lernschritt steht bereit.";
+			? `Willkommen in ${activeClass.name} — deine Lehrkraft hat dir ${assignedNodes.length} Themen zugewiesen. Wähle eine offene Frage oder starte dein erstes Thema!`
+			: "Willkommen — wähle dein erstes Thema oder stelle der KI eine offene Frage."
+		: `Dir sind ${assignedNodes.length} von ${allTreeNodes.length} Lehrplan-Themen zugewiesen — dein nächster Schritt steht bereit.`;
 
 	const nextIsResumable = Boolean(
 		nextNode &&
@@ -390,6 +422,34 @@ export function StudentDashboard() {
 								</div>
 							) : null}
 
+							{/* Guided open questions for the student's next step */}
+							{nextNode && (nextNode.topic.openQuestions?.length ?? 0) > 0 ? (
+								<div
+									data-testid="hero-open-questions"
+									className="space-y-2 rounded-2xl border border-[#d9efef] bg-[#f4fbfb] p-4"
+								>
+									<p className="flex items-center gap-1.5 text-xs font-semibold text-[#1f5c5f]">
+										<MessageCircleQuestion className="size-4 text-[#297679]" />
+										Stelle der KI direkt eine Frage zu „{nextNode.topic.title}“:
+									</p>
+									<div className="flex flex-wrap gap-2">
+										{nextNode.topic.openQuestions!.slice(0, 3).map((q) => (
+											<button
+												key={q}
+												type="button"
+												disabled={launchingTopicId !== null}
+												onClick={() =>
+													void handleLaunch(nextNode.topic.id, "teach", q)
+												}
+												className="rounded-xl border border-[#cde5e6] bg-white px-3 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:border-[#297679] hover:bg-[#ecffff] disabled:opacity-50"
+											>
+												„{q}“
+											</button>
+										))}
+									</div>
+								</div>
+							) : null}
+
 							{/* Subtle warm terracotta tip pill ONLY when teacher sent an impulse */}
 							{latestTeacherTip ? (
 								<div
@@ -426,13 +486,88 @@ export function StudentDashboard() {
 						</div>
 					</section>
 
+					{/* Syllabus scope switcher: My Assigned Topics vs Whole Syllabus */}
+					<div className="flex flex-wrap items-center justify-between gap-3">
+						<div
+							role="tablist"
+							aria-label="Lehrplan-Ansicht"
+							className="inline-flex rounded-full border border-border bg-card p-1"
+						>
+							<button
+								type="button"
+								role="tab"
+								data-testid="student-scope-assigned"
+								aria-selected={scopeMode === "assigned"}
+								onClick={() => setScopeMode("assigned")}
+								className={cn(
+									"inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors",
+									scopeMode === "assigned"
+										? "bg-[#297679] text-white"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								<span>Meine zugewiesenen Themen</span>
+								<span
+									className={cn(
+										"rounded-full px-1.5 py-0.5 text-[11px]",
+										scopeMode === "assigned"
+											? "bg-white/20 text-white"
+											: "bg-background text-muted-foreground",
+									)}
+								>
+									{assignedNodes.length}
+								</span>
+							</button>
+							<button
+								type="button"
+								role="tab"
+								data-testid="student-scope-all"
+								aria-selected={scopeMode === "all"}
+								onClick={() => setScopeMode("all")}
+								className={cn(
+									"inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold transition-colors",
+									scopeMode === "all"
+										? "bg-[#297679] text-white"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								<BookOpen className="size-3.5" />
+								<span>
+									Gesamter Lehrplan
+									{activeSyllabus ? ` (${activeSyllabus.gradeLevel})` : ""}
+								</span>
+								<span
+									className={cn(
+										"rounded-full px-1.5 py-0.5 text-[11px]",
+										scopeMode === "all"
+											? "bg-white/20 text-white"
+											: "bg-background text-muted-foreground",
+									)}
+								>
+									{allTreeNodes.length}
+								</span>
+							</button>
+						</div>
+
+						{activeSyllabus ? (
+							<span className="inline-flex items-center gap-1.5 rounded-full border border-[#3cb7ba]/35 bg-[#ecffff] px-3 py-1 text-xs font-medium text-[#1f5c5f]">
+								{activeSyllabus.name}
+							</span>
+						) : null}
+					</div>
+
 					{/* Interactive Curriculum Tree */}
 					<CurriculumTreeView
 						trees={curriculumTrees}
 						selectedSubjectId={selectedSubjectId}
 						onSelectSubject={setSelectedSubjectId}
 						onLaunchTopic={(topicId, mode) => void handleLaunch(topicId, mode)}
+						onAskQuestion={(topicId, question) =>
+							void handleLaunch(topicId, "teach", question)
+						}
 						onOpenVisual={(topic) => setVisualModalTopic(topic)}
+						assignedTopicIds={assignedTopicIdSet}
+						scopeMode={scopeMode}
 						launchingTopicId={launchingTopicId}
 					/>
 

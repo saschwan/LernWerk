@@ -38,8 +38,8 @@ describe("verified visual sources registry (core)", () => {
 		}
 	});
 
-	it("includes all 4 interactive labs and 4 verified external references", () => {
-		assert.equal(CURATED_VERIFIED_VISUALS.length, 8);
+	it("includes all 5 interactive labs and 7 verified external references", () => {
+		assert.equal(CURATED_VERIFIED_VISUALS.length, 12);
 
 		const interactiveById = new Map(
 			CURATED_VERIFIED_VISUALS.filter((v) => v.componentKey).map((v) => [
@@ -47,6 +47,7 @@ describe("verified visual sources registry (core)", () => {
 				v.componentKey,
 			]),
 		);
+		assert.equal(interactiveById.get("vis_water_cycle"), "water-cycle-svg");
 		assert.equal(interactiveById.get("vis_parabola_lab"), "parabola-lab");
 		assert.equal(interactiveById.get("vis_newton_forces"), "newton-forces-lab");
 		assert.equal(
@@ -61,7 +62,7 @@ describe("verified visual sources registry (core)", () => {
 		const externalRefs = CURATED_VERIFIED_VISUALS.filter(
 			(v) => v.kind === "verified-reference",
 		);
-		assert.equal(externalRefs.length, 4);
+		assert.equal(externalRefs.length, 7);
 		assert.deepEqual(
 			new Set(externalRefs.map((v) => v.provider)),
 			new Set(["geogebra", "leifiphysik", "phet", "zebis"]),
@@ -98,7 +99,7 @@ describe("verified visual sources registry (core)", () => {
 			subjectId: "subj_mathe",
 			query: "Quadratische Gleichungen & pq-Formel",
 		});
-		assert.equal(pqMatches.length, 2);
+		assert.equal(pqMatches.length, 3);
 		assert.equal(pqMatches[0]?.id, "vis_ref_quad_equations");
 		assert.equal(pqMatches[1]?.id, "vis_parabola_lab");
 

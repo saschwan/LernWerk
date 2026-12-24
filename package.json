@@ -1,14 +1,13 @@
 {
-	"name": "learnharness",
-	"version": "0.9.3",
+	"name": "lernwerk",
+	"version": "1.0.0",
 	"license": "AGPL-3.0-only",
 	"author": {
-		"name": "Amos Blomqvist",
-		"email": "255718537+amosblomqvist@users.noreply.github.com"
+		"name": "LernWerk (fork of LearnHarness by Amos Blomqvist)"
 	},
-	"homepage": "https://github.com/amosblomqvist/learnharness",
-	"desktopName": "learnharness.desktop",
-	"description": "An agent harness for learning: adaptive teaching, practice, and a persistent knowledge graph.",
+	"homepage": "https://github.com/saschwan/LernWerk",
+	"desktopName": "lernwerk.desktop",
+	"description": "LernWerk — Adaptive KI-Lern- und Unterrichtsplattform für Schulen.",
 	"type": "module",
 	"private": true,
 	"main": "electron/main.cjs",

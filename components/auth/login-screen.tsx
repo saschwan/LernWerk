@@ -66,13 +66,23 @@ export function LoginScreen({ initialDemoAccounts }: LoginScreenProps) {
 
 	const groupedDemos = useMemo(() => {
 		const teachers = demoAccounts.filter((acc) => acc.role === "teacher");
-		const class9b = demoAccounts.filter(
-			(acc) => acc.role === "student" && acc.classLabel.toLowerCase().includes("9b"),
+		const activeStudents = demoAccounts.filter(
+			(acc) => acc.role === "student" && acc.classLabel.toLowerCase().includes("4b"),
 		);
-		const class8c = demoAccounts.filter(
-			(acc) => acc.role === "student" && acc.classLabel.toLowerCase().includes("8c"),
+		const freshStudents = demoAccounts.filter(
+			(acc) => acc.role === "student" && acc.classLabel.toLowerCase().includes("4a"),
 		);
-		return { teachers, class9b, class8c };
+		const otherStudents = demoAccounts.filter(
+			(acc) =>
+				acc.role === "student" &&
+				!acc.classLabel.toLowerCase().includes("4b") &&
+				!acc.classLabel.toLowerCase().includes("4a"),
+		);
+		return {
+			teachers,
+			activeStudents: [...activeStudents, ...otherStudents],
+			freshStudents,
+		};
 	}, [demoAccounts]);
 
 	const performLogin = async (loginUsername: string, loginSecret: string, demoKey?: string) => {
@@ -341,14 +351,14 @@ export function LoginScreen({ initialDemoAccounts }: LoginScreenProps) {
 								</div>
 							) : null}
 
-							{/* Group 2: Klasse 9b (Demo mit Fortschritt & Hinweisen) */}
-							{groupedDemos.class9b.length > 0 ? (
+							{/* Group 2: Klasse 4b (Schweizer 4. Klasse — Demo mit Fortschritt & Graph) */}
+							{groupedDemos.activeStudents.length > 0 ? (
 								<div>
 									<h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#297679]">
-										Klasse 9b (Demo mit Fortschritt &amp; Hinweisen)
+										Klasse 4b — 4. Klasse (Demo mit Fortschritt &amp; Wissensgraph)
 									</h3>
 									<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-										{groupedDemos.class9b.map((account) => {
+										{groupedDemos.activeStudents.map((account) => {
 											const isLoading = activeDemoUsername === account.username;
 											return (
 												<button
@@ -388,14 +398,14 @@ export function LoginScreen({ initialDemoAccounts }: LoginScreenProps) {
 								</div>
 							) : null}
 
-							{/* Group 3: Klasse 8c (Leerer Neustart) */}
-							{groupedDemos.class8c.length > 0 ? (
+							{/* Group 3: Klasse 4a (Schweizer 4. Klasse — Leerer Neustart) */}
+							{groupedDemos.freshStudents.length > 0 ? (
 								<div>
 									<h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[#297679]">
-										Klasse 8c (Leerer Neustart)
+										Klasse 4a — 4. Klasse (Leerer Neustart, 0 %)
 									</h3>
 									<div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-										{groupedDemos.class8c.map((account) => {
+										{groupedDemos.freshStudents.map((account) => {
 											const isLoading = activeDemoUsername === account.username;
 											return (
 												<button

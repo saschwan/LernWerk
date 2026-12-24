@@ -12,6 +12,7 @@ import {
 	Flame,
 	Lock,
 	MessageSquare,
+	Network,
 	Send,
 	Sparkles,
 	Target,
@@ -25,6 +26,7 @@ import { Textarea } from "@/components/ui/textarea";
 import {
 	deriveMasteredGoalIds,
 	deriveTopicGoals,
+	isTopicAssignedToStudent,
 	resolveRequiredGoalsToPass,
 	type ClassOverview,
 	type SchoolState,
@@ -167,8 +169,12 @@ export function StudentDetailDrawer({
 	});
 
 	const goalStateByTopicId = new Map(topicGoalStates.map((entry) => [entry.topic.id, entry]));
-	const totalGoals = topicGoalStates.reduce((sum, e) => sum + e.goals.length, 0);
-	const totalMasteredGoals = topicGoalStates.reduce((sum, e) => sum + e.masteredGoalIds.length, 0);
+	const assignedGoalStates = topicGoalStates.filter((e) =>
+		isTopicAssignedToStudent(student, e.topic.id),
+	);
+	const summaryGoalStates = assignedGoalStates.length > 0 ? assignedGoalStates : topicGoalStates;
+	const totalGoals = summaryGoalStates.reduce((sum, e) => sum + e.goals.length, 0);
+	const totalMasteredGoals = summaryGoalStates.reduce((sum, e) => sum + e.masteredGoalIds.length, 0);
 
 	// Collect EVERY individual learning thread for this student (deduplicated by chatId)
 	const openAlertCountByChat = new Map<string, number>();
@@ -337,6 +343,29 @@ export function StudentDetailDrawer({
 		}
 	};
 
+	const handleToggleAssignedTopic = async (topicId: string) => {
+		if (!student) return;
+		const allClassTopicIds = classTopics.map((t) => t.id);
+		const currentSet = new Set(student.assignedTopicIds ?? allClassTopicIds);
+		if (currentSet.has(topicId)) {
+			currentSet.delete(topicId);
+		} else {
+			currentSet.add(topicId);
+		}
+		setUpdatingKey(`assign:${topicId}`);
+		try {
+			await onUpdateStudent(student.id, {
+				assignedTopicIds: Array.from(currentSet),
+			});
+		} finally {
+			setUpdatingKey(null);
+		}
+	};
+
+	const assignedCount = student
+		? classTopics.filter((t) => isTopicAssignedToStudent(student, t.id)).length
+		: 0;
+
 	return (
 		<div
 			className="fixed inset-0 z-50 flex justify-end bg-black/35 backdrop-blur-[2px]"
@@ -379,14 +408,24 @@ export function StudentDetailDrawer({
 						</div>
 					</div>
 
-					<button
-						type="button"
-						onClick={onClose}
-						aria-label="Schließen"
-						className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-					>
-						<X className="size-4" />
-					</button>
+					<div className="flex shrink-0 items-center gap-2">
+						<Link
+							href={`/wissensgraph?studentId=${encodeURIComponent(student.id)}`}
+							data-testid="drawer-student-graph-link"
+							className="inline-flex items-center gap-1.5 rounded-full border border-[#3cb7ba]/50 bg-[#ecffff] px-3.5 py-2 text-xs font-semibold text-[#1f5c5f] transition-colors hover:bg-[#d8f7f7]"
+						>
+							<Network className="size-3.5" />
+							<span>Wissensgraph</span>
+						</Link>
+						<button
+							type="button"
+							onClick={onClose}
+							aria-label="Schließen"
+							className="inline-flex size-9 items-center justify-center rounded-full border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+						>
+							<X className="size-4" />
+						</button>
+					</div>
 				</div>
 
 				{/* Scrollable content */}
@@ -435,6 +474,65 @@ export function StudentDetailDrawer({
 							</p>
 						</div>
 					</div>
+
+					{/* Zugewiesene Themen aus dem Lehrplan */}
+					{classTopics.length > 0 ? (
+						<section
+							data-testid="drawer-topic-assignments"
+							className="space-y-3 rounded-3xl bg-card p-5"
+						>
+							<div className="flex items-center justify-between gap-2">
+								<div>
+									<h3 className="font-title text-lg font-bold text-foreground">
+										Zugewiesene Themen aus dem Lehrplan
+									</h3>
+									<p className="text-xs text-muted-foreground">
+										Wähle gezielt aus, welche Lehrplan-Themen {student.name} bearbeitet ({assignedCount} von {classTopics.length} aktiv).
+									</p>
+								</div>
+								<span className="shrink-0 rounded-full bg-[#ecffff] px-2.5 py-0.5 text-xs font-semibold text-[#1f5c5f]">
+									{assignedCount}/{classTopics.length}
+								</span>
+							</div>
+
+							<div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+								{classTopics.map((topic) => {
+									const assigned = isTopicAssignedToStudent(student, topic.id);
+									const subject = subjectById.get(topic.subjectId);
+									const progress = overview?.matrix[student.id]?.[topic.id];
+									const pct = progress?.percentComplete ?? 0;
+									return (
+										<label
+											key={topic.id}
+											className={`flex cursor-pointer items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 text-xs transition-colors ${
+												assigned
+													? "border-[#3cb7ba]/55 bg-background shadow-xs"
+													: "border-border/70 bg-background/50 text-muted-foreground"
+											}`}
+										>
+											<span className="flex min-w-0 items-center gap-2">
+												<input
+													type="checkbox"
+													checked={assigned}
+													disabled={updatingKey === `assign:${topic.id}`}
+													onChange={() => void handleToggleAssignedTopic(topic.id)}
+													className="size-4 shrink-0 rounded accent-[#297679]"
+												/>
+												<span className="min-w-0">
+													<span className="block truncate font-semibold text-foreground">
+														{topic.title}
+													</span>
+													<span className="block truncate text-[11px] text-muted-foreground">
+														{subject?.shortCode ?? ""} · {pct}%
+													</span>
+												</span>
+											</span>
+										</label>
+									);
+								})}
+							</div>
+						</section>
+					) : null}
 
 					{/* Prominent: Individuelle Lern-Threads */}
 					<section className="space-y-3 rounded-3xl bg-card p-5">

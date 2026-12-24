@@ -183,12 +183,12 @@ describe("computeStudentInsights", () => {
 
 		const insights = computeStudentInsights(mia, seed.schoolState, overview);
 
-		// Mia has streakDays = 5, completed Bio Fotosynthese, and is active in Mathe & Bio.
+		// Mia has streakDays = 4, completed NMG Wasserkreislauf, and is active in Mathe & NMG.
 		assert.equal(insights.earnedMilestonesCount, 4);
 		assert.ok(insights.milestones.every((m) => m.earned));
 		assert.ok(insights.strongestSubject !== null);
-		assert.equal(insights.strongestSubject.id, "subj_bio");
-		assert.equal(insights.strongestSubject.name, "Biologie");
+		assert.equal(insights.strongestSubject.id, "subj_nmg");
+		assert.equal(insights.strongestSubject.name, "Natur, Mensch, Gesellschaft");
 		assert.ok(insights.strongestSubject.percent > 0);
 		assert.ok(insights.recommendedMicroGoal.length > 0);
 		// Strictly non-punitive wording (no error/failure language).

@@ -125,3 +125,5 @@ export * from "./school-analytics.ts";
 export * from "./school-auth.ts";
 export * from "./curriculum-tree.ts";
 export * from "./visual-sources.ts";
+export * from "./student-graph.ts";
+export * from "./syllabus.ts";

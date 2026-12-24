@@ -43,6 +43,13 @@ export async function PUT(req: Request, context: { params: Promise<{ id: string 
 		patch.weeklyGoalMinutes = body.weeklyGoalMinutes;
 	}
 
+	if (body.assignedTopicIds !== undefined) {
+		if (!Array.isArray(body.assignedTopicIds)) {
+			return Response.json({ error: "assignedTopicIds muss eine Liste sein." }, { status: 400 });
+		}
+		patch.assignedTopicIds = body.assignedTopicIds.filter((x): x is string => typeof x === "string");
+	}
+
 	if (body.topicOverrides !== undefined) {
 		if (!isPlainObject(body.topicOverrides)) {
 			return Response.json({ error: "topicOverrides muss ein Objekt sein." }, { status: 400 });

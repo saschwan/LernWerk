@@ -1016,6 +1016,39 @@ export function Chat({
 		setOpeningError(undefined);
 	}, [chatId, hasConfirmedConversation, applyText]);
 
+	// Guided open questions (StudentLessonBar & /lernen):
+	// 1. Live click inside a lesson dispatches `lw:ask-question`.
+	// 2. Clicking an open question on an already-started topic navigates with `?ask=...`.
+	const prepareTextRef = useRef(prepareText);
+	prepareTextRef.current = prepareText;
+	useEffect(() => {
+		const onAskQuestion = (event: Event) => {
+			const detail = (event as CustomEvent<{ chatId?: string; question?: string }>).detail;
+			if (!detail || detail.chatId !== chatId || !detail.question?.trim()) return;
+			const q = detail.question.trim();
+			applyText(q);
+			void prepareTextRef.current(q);
+		};
+		window.addEventListener("lw:ask-question", onAskQuestion);
+		return () => window.removeEventListener("lw:ask-question", onAskQuestion);
+	}, [chatId, applyText]);
+
+	const handledAskParamRef = useRef<string | null>(null);
+	useEffect(() => {
+		if (typeof window === "undefined") return;
+		const url = new URL(window.location.href);
+		const ask = url.searchParams.get("ask")?.trim();
+		if (!ask || handledAskParamRef.current === `${chatId}:${ask}`) return;
+		handledAskParamRef.current = `${chatId}:${ask}`;
+		url.searchParams.delete("ask");
+		window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+		applyText(ask);
+		const timer = setTimeout(() => {
+			void prepareTextRef.current(ask);
+		}, 120);
+		return () => clearTimeout(timer);
+	}, [chatId, applyText]);
+
 	// THE BYOK REFUSAL (owner, 2026-09-22): a send that lands the server's
 	// 503 models_not_configured envelope renders as the SETUP FLOW, never
 	// the error banner. The gate refuses BEFORE the write-ahead persist,
@@ -2567,7 +2600,7 @@ export function Chat({
 		    (owner ruling 2026-10-09); Esc also keeps it (the dialog is
 		    closable by design — the gate is the server, not this modal). */}
 		<SetupDialog
-			open={setupOpen}
+			open={!isStudentMode && setupOpen}
 			onClose={() => setSetupOpen(false)}
 			onDone={() => {
 				setSetupOpen(false);

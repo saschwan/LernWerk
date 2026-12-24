@@ -183,26 +183,26 @@ describe("school analytics & teacher intelligence", () => {
 		const { state, overview } = getSchoolDashboardData();
 		const metrics = computeTopicClassMetrics(state, overview);
 
-		assert.equal(metrics.length, 8);
-		const matheQuad = metrics.find((m) => m.topicId === "top_mathe_quad");
-		assert.ok(matheQuad);
-		assert.equal(matheQuad.subjectName, "Mathematik");
-		assert.equal(matheQuad.estimatedMinutes, 30);
-		assert.ok(matheQuad.startedCount >= 3);
-		assert.ok(matheQuad.completedCount >= 1);
-		assert.ok(matheQuad.strugglingCount >= 1);
-		assert.ok(matheQuad.averageProgressPercent > 0 && matheQuad.averageProgressPercent <= 100);
-		assert.ok(matheQuad.averageAccuracy !== null && matheQuad.averageAccuracy >= 0 && matheQuad.averageAccuracy <= 1);
-		assert.ok(matheQuad.averageConfidence !== null && matheQuad.averageConfidence >= 1 && matheQuad.averageConfidence <= 5);
-		assert.ok(matheQuad.averageActiveMinutes > 0);
+		assert.equal(metrics.length, 13);
+		const matheAddSub = metrics.find((m) => m.topicId === "top_4b_ma_addsub");
+		assert.ok(matheAddSub);
+		assert.equal(matheAddSub.subjectName, "Mathematik");
+		assert.equal(matheAddSub.estimatedMinutes, 30);
+		assert.ok(matheAddSub.startedCount >= 3);
+		assert.ok(matheAddSub.completedCount >= 1);
+		assert.ok(matheAddSub.strugglingCount >= 1);
+		assert.ok(matheAddSub.averageProgressPercent > 0 && matheAddSub.averageProgressPercent <= 100);
+		assert.ok(matheAddSub.averageAccuracy !== null && matheAddSub.averageAccuracy >= 0 && matheAddSub.averageAccuracy <= 1);
+		assert.ok(matheAddSub.averageConfidence !== null && matheAddSub.averageConfidence >= 1 && matheAddSub.averageConfidence <= 5);
+		assert.ok(matheAddSub.averageActiveMinutes > 0);
 	});
 
 	it("builds a complete German Markdown lesson briefing with all required sections", () => {
 		const helpAlert = createManualHelpAlert({
 			studentId: "stu_klara",
-			topicId: "top_mathe_quad",
+			topicId: "top_4b_ma_addsub",
 			chatId: "chat_demo_klara_mathe",
-			message: "Warum wird aus (x - 3)² der Scheitelpunkt bei +3?",
+			message: "Wie borge ich über zwei Nullen bei 4'005 − 1'678?",
 		});
 
 		// Verify evaluateAllClassSessions puts help_requested FIRST in openAlerts
@@ -225,14 +225,14 @@ describe("school analytics & teacher intelligence", () => {
 		const { state, overview } = getSchoolDashboardData();
 		const md = buildLessonBriefingMarkdown(state, overview, new Date("2026-12-24T14:30:00Z"));
 
-		assert.match(md, /^# Klassen- & Unterrichtsbericht — Klasse 9b/);
+		assert.match(md, /^# Klassen- & Unterrichtsbericht — Klasse 4b/);
 		assert.match(md, /Frau Dr\. Weber/);
 		assert.match(md, /## Sofortiger Handlungsbedarf \(Offene Warnungen & Hilfeanfragen\)/);
 		assert.match(md, /\[SOFORTIGE HILFEANFRAGE\] Klara Hofstetter/);
 		assert.match(md, /## Fehlvorstellungs-Radar für die nächste Unterrichtsstunde/);
 		assert.match(md, /## Themen-Übersicht \(Fortschritt, Genauigkeit, Zeitbedarf\)/);
 		assert.match(md, /## Individuelle Förderung & Vertiefung \(Schüler:innen-Status\)/);
-		assert.match(md, /Quadratische Funktionen & Scheitelpunktform/);
+		assert.match(md, /Schriftliche Addition & Subtraktion/);
 		assert.match(md, /Mia Weber/);
 	});
 
@@ -244,14 +244,14 @@ describe("school analytics & teacher intelligence", () => {
 		// Direct server service
 		const added = addStudentToClass({
 			name: "Lukas Bergmann",
-			classId: "cls_9b",
+			classId: "cls_4b",
 			teacherNote: "Stark im Kopfrechnen, profitiert von Knobelaufgaben.",
 			weeklyGoalMinutes: 120,
 		});
 		assert.ok(added.student.id.startsWith("stu_"));
 		assert.equal(added.student.name, "Lukas Bergmann");
 		assert.equal(added.student.initials, "LB");
-		assert.equal(added.student.classId, "cls_9b");
+		assert.equal(added.student.classId, "cls_4b");
 		assert.equal(added.student.weeklyGoalMinutes, 120);
 		assert.equal(added.student.teacherNote, "Stark im Kopfrechnen, profitiert von Knobelaufgaben.");
 		assert.equal(added.state.students.length, beforeCount + 1);
@@ -263,7 +263,7 @@ describe("school analytics & teacher intelligence", () => {
 				headers: { "Content-Type": "application/json" },
 				body: JSON.stringify({
 					name: "Nadia Al-Mansoor",
-					classId: "cls_9b",
+					classId: "cls_4b",
 					teacherNote: "Sprachliche Unterstützung bei Fachtexten hilfreich.",
 					weeklyGoalMinutes: 105,
 				}),
@@ -284,7 +284,7 @@ describe("school analytics & teacher intelligence", () => {
 			new Request("http://localhost/api/school/students", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ name: "   ", classId: "cls_9b" }),
+				body: JSON.stringify({ name: "   ", classId: "cls_4b" }),
 			}),
 		);
 		assert.equal(badNameRes.status, 400);

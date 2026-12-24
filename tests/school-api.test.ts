@@ -48,12 +48,12 @@ describe("school REST API routes", () => {
 		const seeded = await seedRes.json();
 		assert.equal(seeded.state.seededDemo, true);
 		assert.equal(
-			seeded.state.students.filter((s: { classId: string }) => s.classId === "cls_9b").length,
+			seeded.state.students.filter((s: { classId: string }) => s.classId === "cls_4b").length,
 			5,
 		);
 		assert.equal(
-			seeded.state.topics.filter((t: { classId: string }) => t.classId === "cls_9b").length,
-			8,
+			seeded.state.topics.filter((t: { classId: string }) => t.classId === "cls_4b").length,
+			13,
 		);
 		assert.equal(seeded.overview.kpis.totalStudents, 5);
 		assert.equal(seeded.overview.kpis.openAlertsCount, 3);
@@ -101,7 +101,7 @@ describe("school REST API routes", () => {
 		const createRes = await topicsRoute.POST(
 			jsonReq("http://localhost/api/school/topics", "POST", {
 				subjectId: "subj_mathe",
-				classId: "cls_9b",
+				classId: "cls_4b",
 				title: "Satz des Pythagoras",
 				category: "Geometrie",
 				description: "Hypotenuse und Katheten sicher berechnen.",
@@ -154,21 +154,21 @@ describe("school REST API routes", () => {
 		// Active student is currently stu_klara (from first test)
 		const firstRes = await sessionsRoute.POST(
 			jsonReq("http://localhost/api/school/sessions", "POST", {
-				topicId: "top_physik_newton",
+				topicId: "top_4b_nmg_wasser",
 			}),
 		);
 		assert.equal(firstRes.status, 200);
 		const first = await firstRes.json();
 		assert.equal(first.reused, false);
 		assert.equal(first.student.id, "stu_klara");
-		assert.equal(first.topic.id, "top_physik_newton");
+		assert.equal(first.topic.id, "top_4b_nmg_wasser");
 		assert.ok(first.chatId);
 
 		// Second call with explicit studentId reuses the exact same session
 		const secondRes = await sessionsRoute.POST(
 			jsonReq("http://localhost/api/school/sessions", "POST", {
 				studentId: "stu_klara",
-				topicId: "top_physik_newton",
+				topicId: "top_4b_nmg_wasser",
 				mode: "teach",
 			}),
 		);
@@ -181,7 +181,7 @@ describe("school REST API routes", () => {
 		const practiceRes = await sessionsRoute.POST(
 			jsonReq("http://localhost/api/school/sessions", "POST", {
 				studentId: "stu_klara",
-				topicId: "top_physik_newton",
+				topicId: "top_4b_nmg_wasser",
 				mode: "practice",
 			}),
 		);
@@ -210,9 +210,9 @@ describe("school REST API routes", () => {
 		const helpRes = await alertsRoute.POST(
 			jsonReq("http://localhost/api/school/alerts", "POST", {
 				action: "help_request",
-				topicId: "top_mathe_quad",
+				topicId: "top_4b_ma_addsub",
 				chatId: "chat_demo_klara_mathe",
-				message: "Ich hänge beim Ausklammern fest.",
+				message: "Ich hänge beim Borgen über Nullen fest.",
 			}),
 		);
 		assert.equal(helpRes.status, 200);
@@ -265,13 +265,14 @@ describe("school REST API routes", () => {
 			400,
 		);
 
-		// PUT /api/school/students/[id] updates profile & topic overrides
+		// PUT /api/school/students/[id] updates profile, assignedTopicIds & topic overrides
 		const stuPutRes = await studentByIdRoute.PUT(
 			jsonReq("http://localhost/api/school/students/stu_mia", "PUT", {
 				teacherNote: "Mehr visuelle Hilfen einsetzen",
 				weeklyGoalMinutes: 120,
+				assignedTopicIds: ["top_4b_ma_zahlen", "top_4b_ma_addsub", "top_4b_nmg_wasser"],
 				topicOverrides: {
-					top_mathe_quad: { difficultyOverride: "basis", extraHint: "Mit Wertetabelle starten." },
+					top_4b_ma_addsub: { difficultyOverride: "basis", extraHint: "Mit Stellenwerttafel starten." },
 				},
 			}),
 			{ params: Promise.resolve({ id: "stu_mia" }) },
@@ -280,20 +281,25 @@ describe("school REST API routes", () => {
 		const stuPut = await stuPutRes.json();
 		assert.equal(stuPut.student.teacherNote, "Mehr visuelle Hilfen einsetzen");
 		assert.equal(stuPut.student.weeklyGoalMinutes, 120);
-		assert.equal(stuPut.student.topicOverrides.top_mathe_quad.difficultyOverride, "basis");
+		assert.deepEqual(stuPut.student.assignedTopicIds, [
+			"top_4b_ma_zahlen",
+			"top_4b_ma_addsub",
+			"top_4b_nmg_wasser",
+		]);
+		assert.equal(stuPut.student.topicOverrides.top_4b_ma_addsub.difficultyOverride, "basis");
 
 		// POST /api/school/students/[id] sends a teacher impulse
 		const impulseRes = await studentByIdRoute.POST(
 			jsonReq("http://localhost/api/school/students/stu_mia", "POST", {
-				topicId: "top_mathe_quad",
-				message: "Bitte zuerst das Vorzeichen bei (x - d)² prüfen.",
+				topicId: "top_4b_ma_addsub",
+				message: "Bitte zuerst den geborgten Zehner markieren.",
 			}),
 			{ params: Promise.resolve({ id: "stu_mia" }) },
 		);
 		assert.equal(impulseRes.status, 200);
 		const impulseData = await impulseRes.json();
 		assert.ok(impulseData.impulse.id.startsWith("imp_"));
-		assert.match(impulseData.impulse.message, /Vorzeichen/);
+		assert.match(impulseData.impulse.message, /Zehner/);
 
 		// PUT /api/school/hooks updates hook config
 		const hookRes = await hooksRoute.PUT(

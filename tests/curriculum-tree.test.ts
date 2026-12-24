@@ -370,8 +370,8 @@ describe("curriculum-tree topological layout & prerequisite gatekeeping", () => 
 	});
 });
 
-describe("multi-class demo seed (populated 9b, fresh 8c, empty 7a)", () => {
-	it("seeds Klasse 9b with goals/visuals, fresh-start Klasse 8c, and empty Klasse 7a", () => {
+describe("multi-class demo seed (Swiss 4th grade 4b, fresh 4a, empty 5a)", () => {
+	it("seeds Klasse 4b with LP21 4th grade syllabus/goals/openQuestions, fresh-start Klasse 4a, and empty Klasse 5a", () => {
 		const seed = buildDemoClassroomSeed(new Date("2026-12-24T12:00:00Z"));
 		const { schoolState, demoChats } = seed;
 		const chatsById = Object.fromEntries(demoChats.map((c) => [c.id, c]));
@@ -380,23 +380,27 @@ describe("multi-class demo seed (populated 9b, fresh 8c, empty 7a)", () => {
 		assert.equal(schoolState.classes.length, 3);
 		assert.deepEqual(
 			schoolState.classes.map((c) => c.id),
-			["cls_9b", "class_8c", "class_7a"],
+			["cls_4b", "class_4a", "class_5a"],
 		);
+		assert.equal(schoolState.classes[0]?.syllabusId, "lp21-ch-4");
 
-		// Every Klasse 9b topic has explicit goals, requiredGoalsToPass, and visualIds
-		const topics9b = schoolState.topics.filter((t) => t.classId === "cls_9b");
-		assert.equal(topics9b.length, 8);
-		for (const topic of topics9b) {
+		// Every Klasse 4b topic has explicit goals, requiredGoalsToPass, and openQuestions
+		const topics4b = schoolState.topics.filter((t) => t.classId === "cls_4b");
+		assert.equal(topics4b.length, 13);
+		for (const topic of topics4b) {
 			assert.ok(topic.goals && topic.goals.length >= 3, `${topic.id} should have >=3 goals`);
 			assert.ok(
 				typeof topic.requiredGoalsToPass === "number" && topic.requiredGoalsToPass >= 2,
 				`${topic.id} should have requiredGoalsToPass >= 2`,
 			);
-			assert.ok(topic.visualIds && topic.visualIds.length >= 1, `${topic.id} should have visualIds`);
+			assert.ok(
+				topic.openQuestions && topic.openQuestions.length >= 3,
+				`${topic.id} should have guided openQuestions`,
+			);
 		}
 
-		// Klasse 9b trees: Mia struggles in Mathe -> pq-Formel stays locked; Amina completed Mathe -> pq-Formel unlocked
-		const overview9b = computeClassOverview(schoolState, chatsById);
+		// Klasse 4b trees: Mia struggles in Schriftliche Add/Sub -> Mul/Div stays locked; Amina completed Add/Sub -> Mul/Div unlocked
+		const overview4b = computeClassOverview(schoolState, chatsById);
 		const mia = schoolState.students.find((s) => s.id === "stu_mia")!;
 		const amina = schoolState.students.find((s) => s.id === "stu_amina")!;
 
@@ -404,35 +408,36 @@ describe("multi-class demo seed (populated 9b, fresh 8c, empty 7a)", () => {
 			state: schoolState,
 			student: mia,
 			chatsById,
-			matrixRow: overview9b.matrix[mia.id],
+			matrixRow: overview4b.matrix[mia.id],
 		});
 		const miaMathe = miaTrees.find((t) => t.subject.id === "subj_mathe")!;
-		assert.equal(miaMathe.levels.length, 2);
-		assert.equal(miaMathe.levels[0]![0]!.passed, false);
-		assert.equal(miaMathe.levels[1]![0]!.unlocked, false);
-		assert.deepEqual(miaMathe.levels[1]![0]!.blockingParentTitles, [
-			"Quadratische Funktionen & Scheitelpunktform",
-		]);
+		const miaAddSub = miaMathe.levels.flat().find((n) => n.topic.id === "top_4b_ma_addsub")!;
+		const miaMulDiv = miaMathe.levels.flat().find((n) => n.topic.id === "top_4b_ma_muldiv")!;
+		assert.equal(miaAddSub.passed, false);
+		assert.equal(miaMulDiv.unlocked, false);
 
 		const aminaTrees = buildSubjectCurriculumTrees({
 			state: schoolState,
 			student: amina,
 			chatsById,
-			matrixRow: overview9b.matrix[amina.id],
+			matrixRow: overview4b.matrix[amina.id],
 		});
 		const aminaMathe = aminaTrees.find((t) => t.subject.id === "subj_mathe")!;
-		assert.equal(aminaMathe.levels[0]![0]!.passed, true);
-		assert.equal(aminaMathe.levels[1]![0]!.unlocked, true);
+		const aminaAddSub = aminaMathe.levels.flat().find((n) => n.topic.id === "top_4b_ma_addsub")!;
+		const aminaMulDiv = aminaMathe.levels.flat().find((n) => n.topic.id === "top_4b_ma_muldiv")!;
+		assert.equal(aminaAddSub.passed, true);
+		assert.equal(aminaMulDiv.unlocked, true);
 
-		// Klasse 8c: 3 fresh students, 4 starter topics in 2-level trees, 0 prior chats, 0% progress
-		const students8c = schoolState.students.filter((s) => s.classId === "class_8c");
-		const topics8c = schoolState.topics.filter((t) => t.classId === "class_8c");
+		// Klasse 4a: 3 fresh students, full 13-topic LP21 syllabus, 3 assigned starter topics each, 0 prior chats, 0% progress
+		const students4a = schoolState.students.filter((s) => s.classId === "class_4a");
+		const topics4a = schoolState.topics.filter((t) => t.classId === "class_4a");
 		assert.deepEqual(
-			students8c.map((s) => s.id),
+			students4a.map((s) => s.id),
 			["stu_lena", "stu_noah", "stu_sofia"],
 		);
-		assert.equal(topics8c.length, 4);
-		const lena = students8c[0]!;
+		assert.equal(topics4a.length, 13);
+		const lena = students4a[0]!;
+		assert.equal(lena.assignedTopicIds?.length, 3);
 		const lenaHasChats = Object.values(schoolState.sessionLinks).some((l) => l.studentId === lena.id);
 		assert.equal(lenaHasChats, false);
 
@@ -441,27 +446,24 @@ describe("multi-class demo seed (populated 9b, fresh 8c, empty 7a)", () => {
 			student: lena,
 			chatsById,
 		});
-		assert.equal(lenaTrees.length, 2); // Mathematik & Physik
+		assert.equal(lenaTrees.length, 4); // MA, DE, NMG, MI
 		for (const tree of lenaTrees) {
-			assert.equal(tree.levels.length, 2);
 			assert.equal(tree.masteredGoals, 0);
 			assert.equal(tree.passedTopics, 0);
 			assert.equal(tree.levels[0]![0]!.unlocked, true);
-			assert.equal(tree.levels[1]![0]!.unlocked, false);
-			assert.equal(tree.levels[1]![0]!.blockingParentTitles.length, 1);
 		}
 
-		// Klasse 7a: completely empty class (0 students, 0 topics)
-		const students7a = schoolState.students.filter((s) => s.classId === "class_7a");
-		const topics7a = schoolState.topics.filter((t) => t.classId === "class_7a");
-		assert.equal(students7a.length, 0);
-		assert.equal(topics7a.length, 0);
-		const emptyOverview7a = computeClassOverview({ ...schoolState, activeClassId: "class_7a" }, chatsById);
-		assert.equal(emptyOverview7a.kpis.totalStudents, 0);
-		assert.equal(emptyOverview7a.kpis.openAlertsCount, 0);
-		const synthetic7aStudent = makeStudent({ id: "stu_7a_preview", classId: "class_7a" });
+		// Klasse 5a: completely empty class (0 students, 0 topics)
+		const students5a = schoolState.students.filter((s) => s.classId === "class_5a");
+		const topics5a = schoolState.topics.filter((t) => t.classId === "class_5a");
+		assert.equal(students5a.length, 0);
+		assert.equal(topics5a.length, 0);
+		const emptyOverview5a = computeClassOverview({ ...schoolState, activeClassId: "class_5a" }, chatsById);
+		assert.equal(emptyOverview5a.kpis.totalStudents, 0);
+		assert.equal(emptyOverview5a.kpis.openAlertsCount, 0);
+		const synthetic5aStudent = makeStudent({ id: "stu_5a_preview", classId: "class_5a" });
 		assert.deepEqual(
-			buildSubjectCurriculumTrees({ state: schoolState, student: synthetic7aStudent, chatsById }),
+			buildSubjectCurriculumTrees({ state: schoolState, student: synthetic5aStudent, chatsById }),
 			[],
 		);
 	});

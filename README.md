@@ -1,25 +1,21 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lh_banner_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/lh_banner_light.png">
-    <img src="docs/assets/lh_banner_light.png" alt="LearnHarness" width="640">
-  </picture>
+  <img src="app/icon.svg" alt="LernWerk Logo" width="88" height="88">
 </p>
 
-<p align="center"><strong>LernWerk (School Harness) — Adaptive KI-Lernplattform für Schulen (Fork von LearnHarness).</strong></p>
+<p align="center"><strong>LernWerk — Adaptive KI-Lernplattform für Schulen (Fork von LearnHarness).</strong></p>
 
-## LernWerk für Schulen (Was neu ist)
+## LernWerk für Schulen
 
-Dieser Fork erweitert [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness) zu einer vollständigen deutschen Schul- und Unterrichtsplattform:
+Repository: [saschwan/LernWerk](https://github.com/saschwan/LernWerk) (Fork von [amosblomqvist/learnharness](https://github.com/amosblomqvist/learnharness)).
 
-1. **Vollständig auf Deutsch (`DE | EN` umschaltbar):** Gesamte Oberfläche, Zeitangaben, Rückmeldungen, Wissensgraph und deutsche Lernbegleiter-Prompts mit altersgerechter „du“-Ansprache. 100 % ohne Google-Fonts-CDN (offline & DSGVO-freundlich).
-2. **Hintergrund-Steuerung durch Lehrkräfte (`/lehrer` → Lernpläne & Themen):** Lehrkräfte pflegen Fächer, Lernpläne, Lernziele, Kernbegriffe, typische Fehlvorstellungen, didaktische Leitlinien, sokratische Strenge (`sanft` / `ausgewogen` / `fordernd`) und direkte Tutor-Impulse im Hintergrund — unsichtbar für Schüler:innen, aber wirksam für jede KI-Lektion.
-3. **Live-Fortschrittsmonitoring & Klassen-Analytik (`/lehrer`):** KPI-Übersicht, nach Fach filterbare Klassen-Fortschrittsmatrix (Heatmap), Schüler-Detailansicht mit Differenzierung, Fehlvorstellungs-Radar, Klassenbericht-Export als Markdown (`.md`) und Schülerverwaltung.
-4. **Frühwarnsystem & Diagnose-Hook bei Schwierigkeiten oder langsamem Fortschritt:** Automatischer Post-Turn-Hook erkennt wiederholte Fehler, niedrige Sicherheit, Knoten-Stagnation, langsamen Fortschritt, Rückfrage-Häufungen und übersprungene Fragen — plus sofortige Schüler-Hilfeanfragen (`SOFORTIGE HILFEANFRAGE` an Position 1) mit Ursachenanalyse und 1-Klick-Tutor-Impuls sowie optionalem Webhook.
-5. **Schüler-Modus ohne Einrichtung (`/lernen`):** Ruhiger, ablenkungsfreier Lernplan ohne API-Key-, Modell- oder Prompt-Konfiguration. Enthält Stärken & Meilensteine, Kernbegriffe-Vorschau, Fokus-Timer, Lernziele-Popover und direkten „Lehrkraft um Hilfe bitten“-Knopf.
-6. **Verbesserter Wissensgraph mit Kategorien-Navigation (`/wissensgraph`):** Fach-Filterleiste mit sanfter Kamera-Fahrt (`focusNodes`), aufklappbarer Kategorien-Atlas (`Fach → Thema → Konzept`), Fokus-Dimming, Lernstatus-Farben, `Esc`-Reset und Deep-Links (`/wissensgraph?fach=subj_mathe`).
+1. **Vollständig auf Deutsch (`DE | EN` umschaltbar):** Einheitliche, ruhige Typografie, deutsche Oberfläche, Zeitangaben, Rückmeldungen, Wissensgraph und altersgerechte Lernbegleiter-Prompts. 100 % ohne Google-Fonts-CDN (offline & DSGVO-freundlich).
+2. **Schweizer Lehrplan 21 & individuelle Themenzuweisung (`/lehrer` & `/lernen`):** Lehrkräfte wählen einen Lehrplan (Demo: **4. Klasse Primarschule — Lehrplan 21**) und weisen jeder Schülerin und jedem Schüler gezielt Themen zu. Schüler:innen sehen den gesamten Lehrplan, ihre zugewiesenen Themen und **offene Leitfragen**, die sie direkt an die KI stellen können.
+3. **Persönlicher Wissensgraph pro Schüler:in (`/wissensgraph`):** Jede Schülerin und jeder Schüler baut einen eigenen Wissensgraph auf; Lehrkräfte können jeden individuellen Graph direkt aufrufen und auswerten.
+4. **Lehrer-Cockpit mit klappbarer Warnungs-Seitenleiste (`/lehrer`):** Frühwarnungen bei Schwierigkeiten, Fehlvorstellungen oder langsamem Fortschritt sind rechts kompakt zusammengefasst, lassen sich zur Bearbeitung öffnen (Sitzung, Wissensgraph, Tutor-Impuls, Gesprächsnotiz) und nach dem Gespräch abschliessen.
+5. **Multi-User-Login & Rollentrennung (`/login`):** Getrennte Anmeldung für Lehrkräfte und Schüler:innen mit serverseitiger Isolation; Demo-Klassen für aktive Lernende, Neustart-Klassen und leere Klassen.
+6. **Interaktive Visualisierungen & geprüfte Quellen:** Interaktive SVG-Labore (z. B. Wasserkreislauf, Parabel-Labor, Fotosynthese, Stromkreis) mit Verweis auf geprüfte Bildungsquellen.
 
-Beim ersten Start wird automatisch eine realistische Demo-Klasse (**Klasse 9b — Humboldt-Gymnasium** mit 5 Schüler:innen, 4 Fächern, 8 Themen, Demo-Sitzungen, Frühwarnungen und 24 Wissensgraph-Knoten) angelegt.
+Beim ersten Start werden automatisch realistische Demo-Klassen angelegt (**Klasse 4b — Primarschule Zürich** nach Schweizer Lehrplan 21 mit 5 Schüler:innen und individuellen Wissensgraphen, **Klasse 4a** als Neustart-Klasse sowie **Klasse 5a** als leere Klasse).
 
 ```bash
 npm ci

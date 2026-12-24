@@ -27,9 +27,9 @@ import {
 	X,
 } from "lucide-react";
 import { useSchool } from "@/components/school-context";
-import { AlertAnalysisPanel } from "@/components/teacher/alert-analysis-panel";
 import { CurriculumStudio } from "@/components/teacher/curriculum-studio";
 import { StudentDetailDrawer } from "@/components/teacher/student-detail-drawer";
+import { WarningsSideRail } from "@/components/teacher/warnings-side-rail";
 import { TopBar } from "@/components/top-bar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +40,9 @@ import {
 	DEFAULT_ALERT_HOOK_CONFIG,
 	deriveMasteredGoalIds,
 	deriveTopicGoals,
+	getSyllabusPreset,
+	isTopicAssignedToStudent,
+	SWISS_SYLLABUS_PRESETS,
 	type AlertHookConfig,
 	type AlertSeverity,
 	type AuthUser,
@@ -142,12 +145,36 @@ export function TeacherDashboard() {
 		saveTopic,
 		deleteTopic,
 		updateStudent,
+		applySyllabus,
+		assignTopicToClass,
 		sendImpulse,
 		updateHookConfig,
 		scanClass,
 		resetDemo,
 		createClass,
 	} = school;
+
+	const [applyingSyllabusId, setApplyingSyllabusId] = useState<string | null>(null);
+	const activeSyllabus = useMemo(
+		() => (activeClass?.syllabusId ? getSyllabusPreset(activeClass.syllabusId) ?? null : null),
+		[activeClass?.syllabusId],
+	);
+
+	const handleApplySyllabus = async (syllabusId: string) => {
+		if (!activeClass) return;
+		setApplyingSyllabusId(syllabusId);
+		try {
+			const ok = await applySyllabus(activeClass.id, syllabusId);
+			if (ok) {
+				const preset = getSyllabusPreset(syllabusId);
+				setBannerMessage(
+					`Lehrplan „${preset?.name ?? syllabusId}“ für ${activeClass.name} geladen.`,
+				);
+			}
+		} finally {
+			setApplyingSyllabusId(null);
+		}
+	};
 
 	const [activeTab, setActiveTab] = useState<TeacherTab>("overview");
 	const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
@@ -569,14 +596,14 @@ export function TeacherDashboard() {
 					</h1>
 
 					{state && state.classes.length > 0 ? (
-						<label className="relative inline-flex items-center">
+						<label className="inline-flex items-center">
 							<span className="sr-only">Klasse wählen</span>
 							<select
 								data-testid="teacher-class-selector"
 								aria-label="Klasse wählen"
 								value={activeClassId}
 								onChange={(e) => void handleSelectClass(e.target.value)}
-								className="h-9 max-w-[240px] cursor-pointer appearance-none rounded-full border border-border bg-card py-0 pl-3.5 pr-8 font-ui text-xs font-medium leading-none text-foreground transition-colors hover:bg-accent"
+								className="h-9 max-w-[230px] cursor-pointer rounded-full border border-border bg-card px-3.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent"
 							>
 								{state.classes.map((cls) => {
 									const count = studentCountByClass.get(cls.id) ?? 0;
@@ -587,10 +614,6 @@ export function TeacherDashboard() {
 									);
 								})}
 							</select>
-							<ChevronDown
-								className="pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground"
-								aria-hidden="true"
-							/>
 						</label>
 					) : null}
 				</div>
@@ -714,7 +737,7 @@ export function TeacherDashboard() {
 
 			{/* Main scrollable body */}
 			<main className="flex-1 overflow-y-auto px-6 py-6">
-				<div className="mx-auto max-w-6xl space-y-6">
+				<div className="mx-auto max-w-[1400px] space-y-6">
 					{bannerMessage ? (
 						<div className="flex items-center justify-between gap-3 rounded-2xl border border-[#52b89a]/40 bg-[#ecf7f4] px-4 py-3 font-prose text-sm font-medium text-[#1c6b53]">
 							<span className="inline-flex items-center gap-2">
@@ -741,16 +764,24 @@ export function TeacherDashboard() {
 						<div className="h-36 animate-pulse rounded-3xl bg-card" />
 					) : null}
 
-					{/* TAB 1: ÜBERSICHT */}
+					{/* TAB 1: ÜBERSICHT — Main Class Pulse + Matrix on Left, Collapsible Warnings Side Rail on Right */}
 					{state && activeTab === "overview" ? (
-						<div className="space-y-7">
+						<div className="flex flex-col items-start gap-6 xl:flex-row">
+							<div className="min-w-0 flex-1 space-y-6 w-full">
 							{/* Warm stone-beige Class Pulse Banner with 3 clear numbers */}
 							<section className="rounded-3xl bg-card p-6">
 								<div className="flex flex-wrap items-baseline justify-between gap-2 pb-4">
 									<div>
-										<h2 className="font-title text-xl font-bold text-foreground">
-											{activeClass?.name ?? "Klassen-Puls"}
-										</h2>
+										<div className="flex flex-wrap items-center gap-2">
+											<h2 className="font-title text-xl font-bold text-foreground">
+												{activeClass?.name ?? "Klassen-Puls"}
+											</h2>
+											{activeSyllabus ? (
+												<span className="rounded-full border border-[#3cb7ba]/40 bg-[#ecffff] px-2.5 py-0.5 text-xs font-semibold text-[#1f5c5f]">
+													{activeSyllabus.shortLabel}
+												</span>
+											) : null}
+										</div>
 										<p className="font-prose text-sm text-muted-foreground">
 											{[activeClass?.schoolType, activeClass?.gradeLevel, activeClass?.teacherName]
 												.filter(Boolean)
@@ -778,12 +809,12 @@ export function TeacherDashboard() {
 										accent="teal"
 									/>
 									<PulseStatCard
-										label="Offene Hinweise"
+										label="Offene Warnungen"
 										value={String(classOpenAlerts.length)}
 										hint={
 											classOpenAlerts.length === 0
 												? "Alles im ruhigen Bereich"
-												: `${classOpenAlerts.filter((a) => a.severity === "kritisch").length} kritisch · sofort prüfbar`
+												: "Rechts in der Warnungs-Leiste bearbeiten"
 										}
 										accent={classOpenAlerts.length > 0 ? "rose" : "sage"}
 									/>
@@ -805,10 +836,10 @@ export function TeacherDashboard() {
 								</div>
 							</section>
 
-							{/* Empty Class Onboarding (e.g. Klasse 7a) */}
+							{/* Empty Class Onboarding (e.g. Klasse 5a) */}
 							{isEmptyClass ? (
 								<section className="rounded-3xl bg-card p-8 text-center">
-									<div className="mx-auto flex max-w-lg flex-col items-center gap-3">
+									<div className="mx-auto flex max-w-xl flex-col items-center gap-3">
 										<span className="flex size-12 items-center justify-center rounded-full bg-[#ecffff] text-[#297679]">
 											<Sparkles className="size-6" />
 										</span>
@@ -817,11 +848,32 @@ export function TeacherDashboard() {
 										</h3>
 										<p className="font-prose text-sm leading-relaxed text-muted-foreground">
 											{classStudents.length === 0 && classTopics.length === 0
-												? "Lege deine ersten Schüler:innen an und erstelle ein erstes Thema im Lehrplan — danach können alle direkt starten."
+												? "Wähle direkt einen Schweizer Lehrplan 21 aus und lege deine ersten Schüler:innen an."
 												: classStudents.length === 0
 													? "Dein Lehrplan steht bereit. Füge jetzt die ersten Schüler:innen hinzu, damit sie sich anmelden können."
-													: "Deine Schüler:innen sind angelegt. Erstelle jetzt das erste Thema mit Lernzielen im Lehrplan."}
+													: "Deine Schüler:innen sind angelegt. Wähle jetzt einen Lehrplan aus oder erstelle Themen."}
 										</p>
+
+										{classTopics.length === 0 ? (
+											<div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+												{SWISS_SYLLABUS_PRESETS.map((preset) => (
+													<button
+														key={preset.id}
+														type="button"
+														disabled={applyingSyllabusId !== null}
+														onClick={() => void handleApplySyllabus(preset.id)}
+														className="inline-flex items-center gap-2 rounded-full border border-[#3cb7ba]/50 bg-[#ecffff] px-4 py-2 text-xs font-semibold text-[#1f5c5f] transition-colors hover:bg-[#d8f7f7] disabled:opacity-60"
+													>
+														<BookOpen className="size-3.5" />
+														<span>
+															{applyingSyllabusId === preset.id
+																? "Wird geladen…"
+																: `${preset.shortLabel} laden (${preset.topics.length} Themen)`}
+														</span>
+													</button>
+												))}
+											</div>
+										) : null}
 
 										<div className="mt-2 flex flex-wrap items-center justify-center gap-3">
 											<button
@@ -841,20 +893,20 @@ export function TeacherDashboard() {
 												className="inline-flex items-center gap-2 rounded-full border border-[#ed9a62]/50 bg-[#fff1e8] px-5 py-2.5 font-ui text-xs font-semibold text-[#9a4d17] transition-colors hover:bg-[#ffe4d1]"
 											>
 												<BookOpen className="size-4" />
-												+ Erstes Thema im Lehrplan erstellen
+												Zum Lehrplan-Studio
 											</button>
 										</div>
 									</div>
 								</section>
 							) : null}
 
-							{/* Fresh-Start Class Banner (e.g. Klasse 8c with 0% progress) */}
+							{/* Fresh-Start Class Banner (e.g. Klasse 4a with 0% progress) */}
 							{isFreshStartClass ? (
 								<section className="space-y-4 rounded-3xl bg-card p-6">
 									<div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#3cb7ba]/40 bg-[#ecffff] px-5 py-4">
 										<Sparkles className="size-5 shrink-0 text-[#297679]" />
 										<p className="font-prose text-sm font-medium text-[#1f5c5f]">
-											Noch keine Lernsitzungen gestartet — Schüler:innen können sich direkt anmelden und loslegen.
+											Noch keine Lernsitzungen gestartet — Schüler:innen sehen ihren Lehrplan und ihre zugewiesenen Startthemen sofort nach dem Login.
 										</p>
 									</div>
 
@@ -862,7 +914,7 @@ export function TeacherDashboard() {
 										{classStudents.map((stu) => (
 											<div
 												key={stu.id}
-												className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-background p-4 shadow-xs"
+												className="flex items-center justify-between gap-2 rounded-2xl border border-border bg-background p-4 shadow-xs"
 											>
 												<div className="flex min-w-0 items-center gap-3">
 													<span
@@ -878,36 +930,33 @@ export function TeacherDashboard() {
 															{stu.name}
 														</p>
 														<p className="font-ui text-xs text-muted-foreground">
-															Login: {deriveStudentUsernameHint(stu.name)} / 1234
+															{stu.assignedTopicIds?.length ?? classTopics.length} Themen · {deriveStudentUsernameHint(stu.name)} / 1234
 														</p>
 													</div>
 												</div>
-												<button
-													type="button"
-													onClick={() => setSelectedStudentId(stu.id)}
-													className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent"
-												>
-													Details
-												</button>
+												<div className="flex shrink-0 items-center gap-1.5">
+													<Link
+														href={`/wissensgraph?studentId=${encodeURIComponent(stu.id)}`}
+														title={`Wissensgraph von ${stu.name}`}
+														className="rounded-full border border-border bg-card p-2 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+													>
+														<Network className="size-3.5" />
+													</Link>
+													<button
+														type="button"
+														onClick={() => setSelectedStudentId(stu.id)}
+														className="shrink-0 rounded-full border border-border bg-card px-3 py-1.5 font-ui text-xs font-medium text-foreground transition-colors hover:bg-accent"
+													>
+														Themen
+													</button>
+												</div>
 											</div>
 										))}
 									</div>
 								</section>
 							) : null}
 
-							{/* Section 1: Handlungsbedarf & Frühwarnungen */}
-							{!isEmptyClass && !isFreshStartClass ? (
-								<AlertAnalysisPanel
-									alerts={classAlerts}
-									students={classStudents}
-									topics={classTopics}
-									subjects={state.subjects}
-									onInspectStudent={(id) => setSelectedStudentId(id)}
-									onUpdateAlert={updateAlert}
-								/>
-							) : null}
-
-							{/* Section 2: Klassen-Fortschritt (Compact Subject-Filtered Matrix) */}
+							{/* Section 1: Klassen-Fortschritt (Compact Subject-Filtered Matrix) */}
 							{classStudents.length > 0 && classTopics.length > 0 ? (
 								<section className="space-y-4 rounded-3xl bg-card p-6">
 									<div className="flex flex-wrap items-center justify-between gap-3">
@@ -1020,38 +1069,55 @@ export function TeacherDashboard() {
 												{rosterStudents.map(({ student, summary }) => (
 													<tr key={student.id} className="hover:bg-card/40">
 														<th scope="row" className="sticky left-0 z-10 border-b border-border/70 bg-background px-3 py-2.5 text-left font-normal">
-															<button
-																type="button"
-																onClick={() => setSelectedStudentId(student.id)}
-																className="flex w-full items-center gap-2.5 rounded-xl px-2 py-1 text-left transition-colors hover:bg-card"
-															>
-																<span
-																	className="flex size-8 shrink-0 items-center justify-center rounded-full font-ui text-xs font-bold text-white"
-																	style={{
-																		backgroundColor: `hsl(${student.avatarHue} 55% 42%)`,
-																	}}
+															<div className="flex items-center gap-1.5">
+																<button
+																	type="button"
+																	onClick={() => setSelectedStudentId(student.id)}
+																	className="flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2 py-1 text-left transition-colors hover:bg-card"
 																>
-																	{student.initials}
-																</span>
-																<div className="min-w-0">
-																	<p className="truncate font-prose text-sm font-semibold text-foreground">
-																		{student.name}
-																	</p>
-																	<p className="font-ui text-[11px] text-muted-foreground">
-																		Ø {summary?.averageProgressPercent ?? 0} %
-																	</p>
-																</div>
-															</button>
+																	<span
+																		className="flex size-8 shrink-0 items-center justify-center rounded-full font-ui text-xs font-bold text-white"
+																		style={{
+																			backgroundColor: `hsl(${student.avatarHue} 55% 42%)`,
+																		}}
+																	>
+																		{student.initials}
+																	</span>
+																	<div className="min-w-0">
+																		<p className="truncate font-prose text-sm font-semibold text-foreground">
+																			{student.name}
+																		</p>
+																		<p className="font-ui text-[11px] text-muted-foreground">
+																			Ø {summary?.averageProgressPercent ?? 0} % · {student.assignedTopicIds?.length ?? classTopics.length} Themen
+																		</p>
+																	</div>
+																</button>
+																<Link
+																	href={`/wissensgraph?studentId=${encodeURIComponent(student.id)}`}
+																	title={`Persönlicher Wissensgraph von ${student.name}`}
+																	data-testid={`matrix-graph-${student.id}`}
+																	className="shrink-0 rounded-lg border border-border/80 bg-card p-1.5 text-muted-foreground transition-colors hover:border-[#297679]/50 hover:bg-[#ecffff] hover:text-[#1f5c5f]"
+																>
+																	<Network className="size-3.5" />
+																</Link>
+															</div>
 														</th>
 														{visibleMatrixTopics.map((topic) => {
+															const assigned = isTopicAssignedToStudent(student, topic.id);
 															const cell = overview?.matrix[student.id]?.[topic.id];
-															const formatted = formatMatrixCell(cell);
+															const formatted = assigned
+																? formatMatrixCell(cell)
+																: {
+																		text: "·",
+																		className:
+																			"border-dashed border-border/50 bg-transparent text-muted-foreground/45 hover:bg-card/50",
+																	};
 															return (
 																<td key={topic.id} className="max-w-[128px] border-b border-border/70 px-2 py-2.5">
 																	<button
 																		type="button"
 																		onClick={() => setSelectedStudentId(student.id)}
-																		title={`${student.name} — ${topic.title}`}
+																		title={`${student.name} — ${topic.title}${assigned ? " (zugewiesen)" : " (nicht zugewiesen)"}`}
 																		className={`flex h-9 w-full items-center justify-center rounded-xl border font-ui text-xs transition-colors ${formatted.className}`}
 																	>
 																		{formatted.text}
@@ -1096,20 +1162,20 @@ export function TeacherDashboard() {
 											>
 												<div className="space-y-2">
 													<div className="flex items-center justify-between gap-2">
-														<span className="inline-flex items-center gap-1.5 font-ui text-[11px] text-muted-foreground">
+														<span className="inline-flex min-w-0 flex-1 items-center gap-1.5 font-ui text-[11px] text-muted-foreground">
 															<span
 																className="size-2 shrink-0 rounded-full"
 																style={{
 																	backgroundColor: `hsl(${cluster.subjectHue} 58% 46%)`,
 																}}
 															/>
-															<span className="font-medium text-foreground/80">
+															<span className="shrink-0 font-medium text-foreground/80">
 																{cluster.subjectName}
 															</span>
 															<span>·</span>
-															<span className="truncate">{cluster.topicTitle}</span>
+															<span className="min-w-0 truncate">{cluster.topicTitle}</span>
 														</span>
-														<span className="shrink-0 rounded-full bg-card px-2 py-0.5 font-ui text-[11px] font-semibold text-foreground">
+														<span className="shrink-0 whitespace-nowrap rounded-full bg-card px-2 py-0.5 font-ui text-[11px] font-semibold text-foreground">
 															Risiko {cluster.averageRiskScore}
 														</span>
 													</div>
@@ -1143,16 +1209,148 @@ export function TeacherDashboard() {
 									</div>
 								</section>
 							) : null}
+							{/* End Left Main Column */}
+							</div>
+
+							{/* Right Collapsible Warnings Side Rail */}
+							{!isEmptyClass ? (
+								<WarningsSideRail
+									alerts={classAlerts}
+									students={classStudents}
+									topics={classTopics}
+									subjects={state.subjects}
+									onInspectStudent={(id) => setSelectedStudentId(id)}
+									onUpdateAlert={updateAlert}
+								/>
+							) : null}
 						</div>
 					) : null}
 
 					{/* TAB 2: LEHRPLAN */}
 					{state && activeTab === "curriculum" ? (
-						<CurriculumStudio
-							state={state}
-							onSaveTopic={saveTopic}
-							onDeleteTopic={deleteTopic}
-						/>
+						<div className="space-y-5">
+							{/* Syllabus Selector & Class-Wide Assignment Bar */}
+							<section
+								data-testid="teacher-syllabus-selector"
+								className="space-y-4 rounded-3xl border border-border bg-card p-6"
+							>
+								<div className="flex flex-wrap items-start justify-between gap-3">
+									<div>
+										<h2 className="font-title text-lg font-bold text-foreground">
+											Lehrplan-Auswahl ({activeClass?.name ?? "Klasse"})
+										</h2>
+										<p className="text-xs text-muted-foreground">
+											Wähle einen Schweizer Lehrplan 21 als Vorlage für diese Klasse und weise Themen klassenweit oder pro Schüler:in zu.
+										</p>
+									</div>
+									{activeSyllabus ? (
+										<span className="rounded-full border border-[#3cb7ba]/45 bg-[#ecffff] px-3 py-1 text-xs font-semibold text-[#1f5c5f]">
+											Aktiv: {activeSyllabus.name}
+										</span>
+									) : null}
+								</div>
+
+								<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+									{SWISS_SYLLABUS_PRESETS.map((preset) => {
+										const isActive = activeClass?.syllabusId === preset.id;
+										const isLoading = applyingSyllabusId === preset.id;
+										return (
+											<div
+												key={preset.id}
+												className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 ${
+													isActive
+														? "border-[#297679] bg-background shadow-xs"
+														: "border-border bg-background/80"
+												}`}
+											>
+												<div className="space-y-1">
+													<div className="flex items-center justify-between gap-2">
+														<span className="font-semibold text-sm text-foreground">
+															{preset.name}
+														</span>
+														<span className="shrink-0 rounded-full bg-card px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+															{preset.topics.length} Themen
+														</span>
+													</div>
+													<p className="text-xs leading-relaxed text-muted-foreground">
+														{preset.description}
+													</p>
+												</div>
+												<div className="flex items-center justify-between gap-2">
+													<span className="text-[11px] text-muted-foreground">
+														{preset.region} · {preset.cycle}
+													</span>
+													<button
+														type="button"
+														data-testid={`apply-syllabus-${preset.id}`}
+														disabled={isLoading}
+														onClick={() => void handleApplySyllabus(preset.id)}
+														className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+															isActive
+																? "border border-[#297679]/40 bg-[#ecffff] text-[#1f5c5f] hover:bg-[#d8f7f7]"
+																: "bg-[#297679] text-white hover:bg-[#1f5c5f]"
+														}`}
+													>
+														{isLoading
+															? "Wird geladen…"
+															: isActive
+																? "Neu laden"
+																: "Lehrplan übernehmen"}
+													</button>
+												</div>
+											</div>
+										);
+									})}
+								</div>
+
+								{/* Quick class-wide topic assignment chips */}
+								{classStudents.length > 0 && classTopics.length > 0 ? (
+									<div className="space-y-2 border-t border-border/70 pt-3">
+										<p className="text-xs font-semibold text-foreground">
+											Klassenweite Themenzuweisung (klicken zum Zuweisen/Entfernen für alle {classStudents.length} Lernenden):
+										</p>
+										<div className="flex flex-wrap gap-1.5">
+											{classTopics.map((topic) => {
+												const assignedCount = classStudents.filter((s) =>
+													isTopicAssignedToStudent(s, topic.id),
+												).length;
+												const allAssigned = assignedCount === classStudents.length;
+												return (
+													<button
+														key={topic.id}
+														type="button"
+														onClick={() =>
+															activeClass &&
+															void assignTopicToClass(
+																activeClass.id,
+																topic.id,
+																!allAssigned,
+															)
+														}
+														className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+															assignedCount > 0
+																? "border-[#3cb7ba]/50 bg-[#ecffff] text-[#1f5c5f] hover:bg-[#d8f7f7]"
+																: "border-border bg-background text-muted-foreground hover:text-foreground"
+														}`}
+													>
+														<span>{topic.title}</span>
+														<span className="rounded-full bg-white/80 px-1.5 py-0.2 text-[10px] font-bold">
+															{assignedCount}/{classStudents.length}
+														</span>
+													</button>
+												);
+											})}
+										</div>
+									</div>
+								) : null}
+							</section>
+
+							<CurriculumStudio
+								state={state}
+								onSaveTopic={saveTopic}
+								onDeleteTopic={deleteTopic}
+							/>
+						</div>
 					) : null}
 
 					{/* TAB 3: KLASSEN */}
@@ -1941,7 +2139,7 @@ function PulseStatCard({
 	return (
 		<div className="rounded-2xl border border-border bg-background p-5 shadow-xs">
 			<p className="font-ui text-xs font-medium text-muted-foreground">{label}</p>
-			<p className={`mt-1.5 font-title text-3xl font-bold tracking-tight ${valueColor}`}>
+			<p className={`mt-1.5 whitespace-nowrap font-title text-2xl font-bold tracking-tight sm:text-3xl ${valueColor}`}>
 				{value}
 			</p>
 			{typeof progress === "number" ? (

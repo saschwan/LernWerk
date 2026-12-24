@@ -12,6 +12,7 @@ import {
 	FlaskConical,
 	HandHelping,
 	Loader2,
+	MessageCircleQuestion,
 	Send,
 	Sparkles,
 	Target,
@@ -32,6 +33,7 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 		useSchool();
 
 	const [visualDrawerOpen, setVisualDrawerOpen] = useState(false);
+	const [questionsDrawerOpen, setQuestionsDrawerOpen] = useState(true);
 	const [goalsOpen, setGoalsOpen] = useState(false);
 	const [helpOpen, setHelpOpen] = useState(false);
 	const [impulseOpen, setImpulseOpen] = useState(false);
@@ -53,6 +55,7 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 
 	useEffect(() => {
 		setVisualDrawerOpen(false);
+		setQuestionsDrawerOpen(true);
 		setGoalsOpen(false);
 		setHelpOpen(false);
 		setImpulseOpen(false);
@@ -168,6 +171,8 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 
 	const subjectHue = subject?.hue ?? 182;
 	const hasVisuals = Boolean(topic && matchedVisuals.length > 0);
+	const openQuestions = topic?.openQuestions ?? [];
+	const hasOpenQuestions = openQuestions.length > 0;
 	const hasLearningGoals = Boolean(
 		topic &&
 			(topic.description ||
@@ -458,8 +463,30 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 					</span>
 				</div>
 
-				{/* Right: ONLY 3 quiet pills (Grafik / Labor, Lernziele, Hilfe) */}
+				{/* Right: Quiet guided pills (Offene Fragen, Grafik / Labor, Lernziele, Hilfe) */}
 				<div className="flex shrink-0 items-center gap-2">
+					{hasOpenQuestions ? (
+						<button
+							type="button"
+							data-testid="student-open-questions-toggle"
+							aria-expanded={questionsDrawerOpen}
+							onClick={() => {
+								setQuestionsDrawerOpen((prev) => !prev);
+								setGoalsOpen(false);
+								setHelpOpen(false);
+							}}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+								questionsDrawerOpen
+									? "border-[#297679]/45 bg-[#ecffff] text-[#1f5c5f]"
+									: "border-border bg-background text-foreground hover:border-[#3cb7ba]/60 hover:bg-accent",
+							)}
+						>
+							<MessageCircleQuestion className="size-3.5 text-[#297679]" />
+							<span>Offene Fragen</span>
+						</button>
+					) : null}
+
 					{hasVisuals ? (
 						<button
 							type="button"
@@ -716,6 +743,38 @@ export function StudentLessonBar({ chatId }: { chatId: string }) {
 					</div>
 				</div>
 			</div>
+
+			{/* Guided Open Questions Strip — click any question to ask the AI directly */}
+			{questionsDrawerOpen && hasOpenQuestions ? (
+				<div
+					data-testid="student-lesson-open-questions"
+					className="border-b border-[#d9efef] bg-[#f4fbfb] px-4 py-2.5"
+				>
+					<div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
+						<span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#1f5c5f]">
+							<MessageCircleQuestion className="size-3.5 text-[#297679]" />
+							Frag die KI:
+						</span>
+						{openQuestions.map((q) => (
+							<button
+								key={q}
+								type="button"
+								onClick={() => {
+									window.dispatchEvent(
+										new CustomEvent("lw:ask-question", {
+											detail: { chatId, question: q },
+										}),
+									);
+									setQuestionsDrawerOpen(false);
+								}}
+								className="rounded-full border border-[#c7e4e5] bg-white px-3 py-1 text-left text-xs font-medium text-[#18181b] transition-colors hover:border-[#297679] hover:bg-[#ecffff]"
+							>
+								„{q}“
+							</button>
+						))}
+					</div>
+				</div>
+			) : null}
 
 			{/* Embedded Interactive Visual / Lab Drawer */}
 			{visualDrawerOpen && hasVisuals && topic ? (

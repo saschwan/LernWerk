@@ -87,6 +87,8 @@ export interface CurriculumTopic {
 	requiredGoalsToPass?: number;
 	/** Interactive visual / lab IDs linked to this topic. */
 	visualIds?: string[];
+	/** Guided open questions a student can click to ask the AI tutor. */
+	openQuestions?: string[];
 	createdAt: string;
 	updatedAt: string;
 }
@@ -98,6 +100,8 @@ export interface SchoolClass {
 	gradeLevel: string;
 	teacherName: string;
 	subjectIds: string[];
+	/** Optional syllabus preset ID (e.g. "lp21-ch-4" for Swiss 4th grade Lehrplan 21). */
+	syllabusId?: string;
 }
 
 export interface TeacherImpulse {
@@ -124,8 +128,20 @@ export interface SchoolStudent {
 	teacherNote: string;
 	weeklyGoalMinutes: number;
 	streakDays: number;
+	/** Explicit syllabus topic IDs assigned by the teacher to this student.
+	 *  When undefined, all unlocked topics of the student's class count as assigned. */
+	assignedTopicIds?: string[];
 	topicOverrides: Record<string, StudentTopicOverride>;
 	impulses: TeacherImpulse[];
+}
+
+/** True when a syllabus topic is assigned to the student (defaults to true when unassigned list is omitted). */
+export function isTopicAssignedToStudent(
+	student: Pick<SchoolStudent, "assignedTopicIds">,
+	topicId: string,
+): boolean {
+	if (student.assignedTopicIds === undefined) return true;
+	return student.assignedTopicIds.includes(topicId);
 }
 
 export interface SessionSchoolLink {
@@ -443,6 +459,9 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 					gradeLevel: typeof c.gradeLevel === "string" ? c.gradeLevel.trim() : "",
 					teacherName: typeof c.teacherName === "string" ? c.teacherName.trim() : "",
 					subjectIds: stringList(c.subjectIds),
+					...(typeof c.syllabusId === "string" && c.syllabusId.trim()
+						? { syllabusId: c.syllabusId.trim() }
+						: {}),
 				}))
 		: [];
 
@@ -503,6 +522,9 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 						.slice(0, 2)
 						.map((p) => p[0]?.toUpperCase() ?? "")
 						.join("");
+					const assignedTopicIds = Array.isArray(s.assignedTopicIds)
+						? Array.from(new Set(stringList(s.assignedTopicIds)))
+						: undefined;
 					return {
 						id: s.id as string,
 						name,
@@ -512,6 +534,7 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 						teacherNote: typeof s.teacherNote === "string" ? s.teacherNote : "",
 						weeklyGoalMinutes: clampInt(s.weeklyGoalMinutes, 90, 10, 600),
 						streakDays: clampInt(s.streakDays, 0, 0, 365),
+						...(assignedTopicIds !== undefined ? { assignedTopicIds } : {}),
 						topicOverrides,
 						impulses,
 					};
@@ -525,6 +548,7 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 				.map((t, index) => {
 					const goals = sanitizeCurriculumGoals(t.goals);
 					const visualIds = Array.from(new Set(stringList(t.visualIds)));
+					const openQuestions = Array.from(new Set(stringList(t.openQuestions)));
 					const maxGoals = goals ? goals.length : 50;
 					const requiredGoalsToPass =
 						typeof t.requiredGoalsToPass === "number" && Number.isFinite(t.requiredGoalsToPass)
@@ -550,6 +574,7 @@ export function sanitizeSchoolState(raw: unknown): SchoolState {
 						...(goals ? { goals } : {}),
 						...(requiredGoalsToPass !== undefined ? { requiredGoalsToPass } : {}),
 						...(visualIds.length > 0 ? { visualIds } : {}),
+						...(openQuestions.length > 0 ? { openQuestions } : {}),
 						createdAt: typeof t.createdAt === "string" ? t.createdAt : nowIso,
 						updatedAt: typeof t.updatedAt === "string" ? t.updatedAt : nowIso,
 					};
@@ -974,7 +999,11 @@ export function computeClassOverview(
 			} else if (cell.status === "in_progress") {
 				stuInProgress++;
 			}
-			if (cell.status !== "locked") {
+			const countsForProgress =
+				student.assignedTopicIds !== undefined
+					? student.assignedTopicIds.includes(topic.id)
+					: cell.status !== "locked";
+			if (countsForProgress) {
 				stuProgressSum += cell.percentComplete;
 				stuProgressCells++;
 				progressSum += cell.percentComplete;

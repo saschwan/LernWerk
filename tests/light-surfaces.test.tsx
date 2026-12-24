@@ -61,11 +61,11 @@ describe("graph clusters", () => {
 	});
 });
 
-describe("LH mark", () => {
-	it("the ring follows the strong line ink; the spiral gray stays", () => {
+describe("LernWerk mark", () => {
+	it("renders the Swiss teal LernWerk emblem with book base and terracotta discovery node", () => {
 		const html = renderToStaticMarkup(<LhMark />);
-		assert.equal((html.match(/fill:var\(--lh-line-strong\)/g) ?? []).length, 2);
-		assert.ok(!html.includes("#fff"));
-		assert.ok(html.includes("rgb(148,148,148)"));
+		assert.ok(html.includes('viewBox="0 0 128 128"'));
+		assert.ok(html.includes('fill="#297679"'));
+		assert.ok(html.includes('fill="#ed9a62"'));
 	});
 });

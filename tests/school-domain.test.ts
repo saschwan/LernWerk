@@ -74,7 +74,7 @@ describe("school domain model & sanitizers", () => {
 
 	it("respects per-student topic unlock override", () => {
 		const seed = buildDemoClassroomSeed(new Date("2026-12-24T12:00:00Z"));
-		const lockedTopic = seed.schoolState.topics.find((t) => t.id === "top_physik_energie")!;
+		const lockedTopic = seed.schoolState.topics.find((t) => t.id === "top_4b_ma_muldiv")!;
 		const mia = seed.schoolState.students.find((s) => s.id === "stu_mia")!;
 		const amina = seed.schoolState.students.find((s) => s.id === "stu_amina")!;
 
@@ -103,18 +103,19 @@ describe("school domain model & sanitizers", () => {
 });
 
 describe("demo classroom seed & progress matrix", () => {
-	it("builds a valid Klasse 9b demo seed with 4 subjects, 8 topics, 5 students, 24 graph nodes, and 18 chains", () => {
+	it("builds a valid Swiss 4th grade Klasse 4b demo seed with 4 subjects, 13 LP21 topics, 5 students, and per-student graph nodes", () => {
 		const seed = buildDemoClassroomSeed(new Date("2026-12-24T12:00:00Z"));
 		const { schoolState, demoChats, demoGraphNodes, demoGraphChains, demoOrganization } = seed;
 
 		assert.equal(schoolState.classes.length, 3);
-		assert.equal(schoolState.classes[0]?.name, "Klasse 9b");
+		assert.equal(schoolState.classes[0]?.name, "Klasse 4b");
+		assert.equal(schoolState.classes[0]?.syllabusId, "lp21-ch-4");
 		assert.equal(schoolState.subjects.length, 4);
-		assert.equal(schoolState.topics.filter((t) => t.classId === "cls_9b").length, 8);
-		assert.equal(schoolState.students.filter((s) => s.classId === "cls_9b").length, 5);
-		assert.equal(demoChats.length, 10);
-		assert.equal(demoGraphNodes.length, 24);
-		assert.equal(demoGraphChains.length, 18);
+		assert.equal(schoolState.topics.filter((t) => t.classId === "cls_4b").length, 13);
+		assert.equal(schoolState.students.filter((s) => s.classId === "cls_4b").length, 5);
+		assert.equal(demoChats.length, 12);
+		assert.equal(demoGraphNodes.length, 28);
+		assert.equal(demoGraphChains.length, 14);
 
 		// SourceOrganization passes strict core parser
 		assert.deepEqual(parseSourceOrganization(demoOrganization), demoOrganization);
@@ -126,27 +127,23 @@ describe("demo classroom seed & progress matrix", () => {
 			assert.equal(chat.version, CURRENT_CHAT_VERSION);
 		}
 
-		// Alerts were derived genuinely for Mia, Lukas, and Jonas — not Amina or Klara
+		// Alerts were derived genuinely for Mia, Lukas, and Klara — not Amina or Jonas
 		const alertStudents = new Set(schoolState.alerts.map((a) => a.studentId));
 		assert.equal(alertStudents.has("stu_mia"), true);
 		assert.equal(alertStudents.has("stu_lukas"), true);
-		assert.equal(alertStudents.has("stu_jonas"), true);
+		assert.equal(alertStudents.has("stu_klara"), true);
 		assert.equal(alertStudents.has("stu_amina"), false);
-		assert.equal(alertStudents.has("stu_klara"), false);
 
 		const miaAlert = schoolState.alerts.find((a) => a.studentId === "stu_mia")!;
 		assert.ok(miaAlert.severity === "kritisch" || miaAlert.severity === "hoch");
-		assert.equal(miaAlert.stuckNodeId, "scheitelpunkt-vorzeichen");
+		assert.equal(miaAlert.stuckNodeId, "n2");
 
 		const lukasAlert = schoolState.alerts.find((a) => a.studentId === "stu_lukas")!;
 		assert.ok(lukasAlert.severity === "hoch" || lukasAlert.severity === "kritisch");
-		assert.ok(lukasAlert.signals.includes("slow_progress"));
 		assert.ok(lukasAlert.signals.includes("high_clarification_friction"));
 
-		const jonasAlert = schoolState.alerts.find((a) => a.studentId === "stu_jonas")!;
-		assert.ok(jonasAlert.severity === "mittel" || jonasAlert.severity === "hoch");
-		assert.ok(jonasAlert.signals.includes("low_confidence"));
-		assert.ok(jonasAlert.signals.includes("dismissed_questions"));
+		const klaraAlert = schoolState.alerts.find((a) => a.studentId === "stu_klara")!;
+		assert.ok(klaraAlert.signals.includes("dismissed_questions"));
 	});
 
 	it("computes accurate StudentTopicProgress and ClassOverview KPIs from demo chats", () => {
@@ -154,43 +151,43 @@ describe("demo classroom seed & progress matrix", () => {
 		const chatsById = Object.fromEntries(seed.demoChats.map((c) => [c.id, c]));
 
 		const amina = seed.schoolState.students.find((s) => s.id === "stu_amina")!;
-		const quadTopic = seed.schoolState.topics.find((t) => t.id === "top_mathe_quad")!;
+		const addSubTopic = seed.schoolState.topics.find((t) => t.id === "top_4b_ma_addsub")!;
 		const mia = seed.schoolState.students.find((s) => s.id === "stu_mia")!;
 
-		const aminaQuad = computeStudentTopicProgress(
+		const aminaAddSub = computeStudentTopicProgress(
 			amina,
-			quadTopic,
+			addSubTopic,
 			chatsById,
 			seed.schoolState.sessionLinks,
 			seed.schoolState.alerts,
 		);
-		assert.equal(aminaQuad.status, "completed");
-		assert.equal(aminaQuad.percentComplete, 100);
-		assert.equal(aminaQuad.completedSteps, 4);
-		assert.equal(aminaQuad.totalSteps, 4);
-		assert.equal(aminaQuad.accuracy, 1);
+		assert.equal(aminaAddSub.status, "completed");
+		assert.equal(aminaAddSub.percentComplete, 100);
+		assert.equal(aminaAddSub.completedSteps, 4);
+		assert.equal(aminaAddSub.totalSteps, 4);
+		assert.equal(aminaAddSub.accuracy, 1);
 
-		const miaQuad = computeStudentTopicProgress(
+		const miaAddSub = computeStudentTopicProgress(
 			mia,
-			quadTopic,
+			addSubTopic,
 			chatsById,
 			seed.schoolState.sessionLinks,
 			seed.schoolState.alerts,
 		);
-		assert.equal(miaQuad.status, "struggling");
-		assert.equal(miaQuad.wrongCount, 3);
-		assert.equal(miaQuad.questionCount, 4);
-		assert.equal(miaQuad.openAlertCount, 1);
+		assert.equal(miaAddSub.status, "struggling");
+		assert.equal(miaAddSub.wrongCount, 3);
+		assert.equal(miaAddSub.questionCount, 4);
+		assert.equal(miaAddSub.openAlertCount, 1);
 
 		const overview = computeClassOverview(seed.schoolState, chatsById);
 		assert.equal(overview.kpis.totalStudents, 5);
 		assert.equal(overview.kpis.activeStudents, 5);
 		assert.equal(overview.kpis.openAlertsCount, 3);
-		assert.ok(overview.kpis.completedModulesCount >= 4);
+		assert.ok(overview.kpis.completedModulesCount >= 5);
 		assert.ok(overview.kpis.averageProgressPercent > 0);
 		assert.equal(overview.students.length, 5);
-		assert.equal(overview.matrix.stu_mia?.top_mathe_quad?.status, "struggling");
-		assert.equal(overview.matrix.stu_amina?.top_mathe_quad?.status, "completed");
+		assert.equal(overview.matrix.stu_mia?.top_4b_ma_addsub?.status, "struggling");
+		assert.equal(overview.matrix.stu_amina?.top_4b_ma_addsub?.status, "completed");
 
 		// Empty state produces clean zero KPIs
 		const emptyOverview = computeClassOverview(createEmptySchoolState(), {});
