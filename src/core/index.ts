@@ -118,3 +118,7 @@ export * from "./plugin-submissions.ts";
 export type * from "./plugin-ui.ts";
 export type * from "./plugin-tree.ts";
 export * from "./plugin-agents.ts";
+export * from "./i18n.ts";
+export * from "./school.ts";
+export * from "./struggle-detector.ts";
+export * from "./school-analytics.ts";

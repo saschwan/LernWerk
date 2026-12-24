@@ -41,6 +41,10 @@ export interface ServerEvents {
 	"plugins-changed": { communityEnabled?: boolean };
 	/** Live-only, plugin-scoped notifications. Reconnect requires snapshot resync. */
 	"plugin-message": { pluginId: string; topic: string; data?: unknown };
+	/** School state changed (role, topics, student progress, impulses, alerts). */
+	"school-changed": Record<string, never>;
+	/** A struggle/slow-progress or manual-help teacher alert fired or escalated. */
+	"school-alert": { alertId: string; studentId: string; severity: string };
 }
 
 export type ServerEventType = keyof ServerEvents;
@@ -61,6 +65,8 @@ export const SERVER_EVENT_TYPES = [
 	"side-chats-changed",
 	"plugins-changed",
 	"plugin-message",
+	"school-changed",
+	"school-alert",
 ] as const satisfies readonly ServerEventType[];
 
 /** One notification: distribute over the vocabulary so narrowing `type`

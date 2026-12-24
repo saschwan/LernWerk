@@ -6,6 +6,9 @@ import {
 	type AgentBuildOptions,
 	type TeachingAgent,
 } from "../agent/teacher-agent.ts";
+import { composeLanguageOnlySection, composeSchoolPromptSection } from "../agent/school-prompts.ts";
+import { getSchoolPromptContextForChat } from "./school.ts";
+import { evaluateSessionForAlerts } from "./school-hooks.ts";
 import { piEngineForSpec, type PiEngine } from "../agent/models.ts";
 import { connectionBackgroundAllowed as subscriptionBackgroundAllowed, connectionScopeCurrent, isSubscriptionProvider } from "../agent/subscription-connections.ts";
 import { nativeSubscriptionError } from "../agent/subscription-stream.ts";
@@ -885,6 +888,13 @@ export async function handleChatInput(
 		// point as the tool delta — the agent layer composes the system
 		// prompt fresh per turn, swapping in any enabled override segments.
 		promptSwitches: effective.agent.prompts,
+		// School background guidance + German pedagogy layer (active for
+		// school-linked sessions, or German default outside test fixtures).
+		schoolPrompt: (() => {
+			const schoolCtx = getSchoolPromptContextForChat(chatId);
+			if (schoolCtx) return composeSchoolPromptSection(schoolCtx);
+			return process.env.NODE_ENV === "test" ? undefined : composeLanguageOnlySection("de");
+		})(),
 	};
 	// PRACTICE BRANCH (owner design, 2026-10-04): a kind:"practice"
 	// session builds the practitioner from turn 1 — no prober→teacher
@@ -1040,6 +1050,13 @@ export async function handleChatInput(
 				});
 				const stamped = persistTurn(stores.chatStore, chatId, persistBaseCount, admittedMessages, isAborted, writeOptions);
 				stampedThisTurn = stamped;
+				// School difficulty & slow-progress hook: runs non-blocking after
+				// durable persistence to notify teachers with diagnostic analysis.
+				try {
+					evaluateSessionForAlerts(chatId);
+				} catch (hookErr) {
+					console.error(`[chat ${chatId}] school alert hook failed:`, hookErr);
+				}
 				noteSteersDurable(chatId, stores.chatStore.getChat(chatId)?.messages ?? stamped);
 				// usage log append (idempotent per turn id) — the stats bar
 				// refolds this on the client after the turn settles. The
